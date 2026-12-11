@@ -265,6 +265,19 @@ where a claim came from, so the prose doesn't repeat it.
   `closeImmediately()`, never writing `clean:1`, 13 of 13 read everything.
   **[verified 2026-11-20, 1.4.198 and 1.4.200]**
 
+## R_mvstore_panic_closes — a failed write closes the store until it is opened anew
+
+- A write that fails while storing a chunk or the store header closes the store: `storeNow()`
+  and `write()` pass the `IllegalStateException` to `panic()`, which calls `closeImmediately()`,
+  closing every map and the file, then rethrows it. A failure while opening does the same. **[src]**
+- From then on, a write to any of its maps throws `IllegalStateException` "Map … is closed",
+  naming the panic's exception; a call that checks the store throws "This store is closed", that
+  exception its cause. **[src]**
+- `commit()` on the closed store returns without storing or throwing: `store()` skips a store
+  that is not open. **[src]**
+- Nothing reopens the instance: freeing disk space changes nothing until a new `MVStore` opens
+  the file, in practice once the app restarts. **[src]**
+
 ## R_h2_1_4_200_drop_in — 1.4.200 writes 1.4.198's format and runs on Android API 22
 
 - `FORMAT_WRITE` and `FORMAT_READ` stay 1, `ObjectDataType` differs by a license URL, and
