@@ -243,9 +243,11 @@ As built, awaiting the owner's review (2026-12-11):
 Reader's `DB.kt` and `TextAnalysisWithMeta.kt`; their tests.
 
 Tried against HEAD with `--include-build` (2026-12-11): Aedict's main code, the app's included,
-compiles on the facade. Three tools replaying a copy of production's log applied each record with
-`LogRecord.applyTo()`, internal since step 1: `InMemoryGlobalLog(records)` lets them pull it as a
-device does instead, through the real sync (the owner, 2026-12-11).
+compiles on the facade, and its tests pass. Three tools replaying a copy of production's log
+applied each record with `LogRecord.applyTo()`, internal since step 1. Two pull it through
+`InMemoryGlobalLog(records)` instead, as a device does, through the real sync; the third,
+`StoreGrowthReplayTest`, measured UMN's store rather than Aedict, and goes (the owner, 2026-12-11).
+`keep-the-node-store-small.md` names it as its procedure.
 
 ## On graduation
 
