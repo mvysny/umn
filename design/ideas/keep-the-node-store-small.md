@@ -34,13 +34,6 @@ within 1.13× of their live data.
 
 ## Next
 
-- `Q_drop_on_phone`: how long does dropping the leaked pages, `MvstoreUMN.open()`'s first call,
-  take on a phone? On a desktop,
-  a cold JVM per call: 0.12 s on clean files of 22 and 67 MB; a copy took 0.36 s for 3.5 MB to
-  1.5 MB, 1.03 s for 5 MB to 1 MB (6 100 inner pages), 0.33 s for 40 MB to 4.9 MB, 0.40 s for
-  45 MB to 10 MB, 0.61 s for 66 MB to 18 MB; every later call 1–3 ms. At a phone's pace (10×, a
-  guess), up to 10 s, once. Aedict opens its store in `Application.onCreate()`, on the main thread.
-  Measure on the emulator, and if it's too slow, Aedict opens its store off the main thread.
 - `Q_first_sync_peak`: does a first sync's transient peak matter, up to 152× live and 350 MB at a
   phone's pace (10× slower than the desktop: a guess)? Only on a phone short of space. If it
   does: a lower `retentionTime` during the pull (its 45 s guards a power cut, not a kill:
