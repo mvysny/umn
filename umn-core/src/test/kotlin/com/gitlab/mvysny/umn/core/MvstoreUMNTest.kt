@@ -3,7 +3,9 @@ package com.gitlab.mvysny.umn.core
 import org.h2.mvstore.MVStore
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.PrintStream
 import java.util.UUID
 import java.util.concurrent.CyclicBarrier
@@ -33,6 +35,12 @@ class MvstoreUMNTest {
                 expect(8, "round $round") { umn.utilityMaps.open<Int, String>("race$round").keyCount() }
             }
         }
+    }
+
+    @Test fun `open() creates the store, and reopens it with its documents`(@TempDir dir: File) {
+        val file = File(dir, "db")
+        val id = MvstoreUMN.open(file, JavaDocumentSerializer, AutoTypeResolver).use { it.create("doc") }
+        MvstoreUMN.open(file, JavaDocumentSerializer, AutoTypeResolver).use { expect("doc") { it.get(id, String::class) } }
     }
 
     @Nested inner class Umn08Store {

@@ -70,7 +70,7 @@ class LeakedPagesTest {
         val before = contents()
         expect(512L) { leaks().leakedBytes }
 
-        expect(512L) { MvstoreUMN.dropLeakedPages(file) }
+        expect(512L) { LeakedPages.drop(file) }
         expect(0L) { leaks().leakedBytes }
         expect(before) { contents() }
         assertTrue(checked())
@@ -81,10 +81,10 @@ class LeakedPagesTest {
     fun `a checked file is opened read-only and left alone`() {
         write()
         leak()
-        MvstoreUMN.dropLeakedPages(file)
+        LeakedPages.drop(file)
         val bytes = file.readBytes()
 
-        expect(0L) { MvstoreUMN.dropLeakedPages(file) }
+        expect(0L) { LeakedPages.drop(file) }
         assertContentEquals(bytes, file.readBytes())
     }
 
@@ -93,7 +93,7 @@ class LeakedPagesTest {
         write()
         val before = contents()
 
-        expect(0L) { MvstoreUMN.dropLeakedPages(file) }
+        expect(0L) { LeakedPages.drop(file) }
         assertTrue(checked())
         expect(before) { contents() }
     }
@@ -107,7 +107,7 @@ class LeakedPagesTest {
         expect(0L) { LeakedPages.drop(file) { 0L } }
         assertContentEquals(bytes, file.readBytes())
         assertFalse(File(dir, "db.leakcopy").exists())
-        expect(512L) { MvstoreUMN.dropLeakedPages(file) }
+        expect(512L) { LeakedPages.drop(file) }
     }
 
     @Test
@@ -116,13 +116,23 @@ class LeakedPagesTest {
         leak()
         File(dir, "db.leakcopy").writeText("half a copy")
 
-        expect(512L) { MvstoreUMN.dropLeakedPages(file) }
+        expect(512L) { LeakedPages.drop(file) }
         assertFalse(File(dir, "db.leakcopy").exists())
     }
 
     @Test
+    fun `MvstoreUMN's open() drops the leaked page before it opens the store`() {
+        write()
+        leak()
+
+        MvstoreUMN.open(file, JavaDocumentSerializer, AutoTypeResolver).close()
+        expect(0L) { leaks().leakedBytes }
+        assertTrue(checked())
+    }
+
+    @Test
     fun `no file, nothing to do`() {
-        expect(0L) { MvstoreUMN.dropLeakedPages(file) }
+        expect(0L) { LeakedPages.drop(file) }
         assertFalse(file.exists())
     }
 }

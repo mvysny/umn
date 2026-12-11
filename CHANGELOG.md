@@ -14,6 +14,10 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 - `IndexingUMN` clears every index no longer passed, also one a store 0.17 or older last opened.
   0.18 and 0.19 cleared only an index they had built: an index renamed at a store's first open on
   0.18 or later kept its old entries in the file for good, never read. The next open clears them.
+- `MvstoreUMN.open(file, serializer, typeToClassResolver)` opens a node's store as UMN needs it: it
+  drops the pages old H2s leaked into the file, then opens it compressed, with H2's defaults. The
+  constructor taking an `MVStore` is for tests and tools now. `dropLeakedPages()` is deprecated, as
+  `open()` calls it; a file it checked once needs no further call.
 - `MvstoreUMN` logs an ERROR on every open of a store UMN 0.8 wrote, whose documents stay unread in
   its `ROOT` map, so an app no longer checks for that map itself.
 - `Syncer.pendingChanges` and `Syncer.pulledRecords` tell how far the sync has got: the changes
@@ -22,8 +26,7 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 - **Breaking:** utility maps are UMN's own: `UMN.openUtilityMap()` and `dropUtilityMap()` left the
   public API, and with them H2's `DataType`, as did `MvstoreUtilityMap`. UMN migrates its maps
   itself: `IndexingUMN` drops the map of every index it isn't passed. Migration: delete a
-  `dropUtilityMap("INDEX2_…")` call; keep an app's own node-local map in the `MVStore` beside
-  UMN's, with `openMap()`. A `UMN` implemented outside this library drops the overrides, and
+  `dropUtilityMap("INDEX2_…")` call; keep an app's own node-local map in a store of its own. A `UMN` implemented outside this library drops the overrides, and
   `IndexingUMN` and the sync need its `delegate` chain to end in an `MvstoreUMN`.
 - **Breaking:** needs Android 7.0 (API 24); 0.16 to 0.19 ran on 5.1 (API 22). Migration:
   `minSdk = 24` or higher.

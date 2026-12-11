@@ -243,13 +243,12 @@ writer walked every chunk on every wake-up; 1.4.200 walks on a subset of them
 1.4.197 and 1.4.198 left pages counted live that no map reaches. Each pins its chunk for good, and
 1.4.200's writer then rewrites the store for as long as it is open (`R_mvstore_197_meta_leak`,
 `R_mvstore_removemap_leaks`).
-Only a copy drops them, and the copy needs the file closed, so the app calls
-{MvstoreUMN.dropLeakedPages} before opening. It walks every map's tree and copies only if a chunk
+Only a copy drops them, and the copy needs the file closed, so {MvstoreUMN.open} drops them before
+it opens the store (`D_open_through_umn`). It walks every map's tree and copies only if a chunk
 counts more live bytes than its maps reach; either way it marks the file checked in meta. Why not
 copy on every start, as the proxy server does (`D_compact_on_startup`): a phone starts often, a
 copy takes seconds there, and 1.4.200 leaks nothing, so once is enough. Why not judge by the fill
-rates: they can't tell a leaked page from a live one. Why not inside {MvstoreUMN}: it takes a
-store already open. The cost: a call each app must remember, and on the first start after the
+rates: they can't tell a leaked page from a live one. The cost: on the first start after the
 upgrade a walk of the trees, 0.1 s on a desktop, or a copy, 0.3–1 s; every later start, a few ms.
 
 ## D_build_index_on_open — Why does IndexingUMN build a new index when constructed rather than in the background?
@@ -283,6 +282,19 @@ drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreU
 chain (`UMN.utilityMaps`). UMN migrates its maps itself, as {IndexingUMN} drops the map of an index
 no longer passed (`D_build_index_on_open`), so an app never names one. Why not `internal` members
 on {UMN}: Kotlin allows none in an interface. Why not keep them public for an app's own node-local
-map: no app keeps one, and one can open it in the `MVStore` beside UMN's. The cost: {IndexingUMN}
+map: no app keeps one, and one can keep it in a store of its own. The cost: {IndexingUMN}
 and the sync run only over a chain ending in one of the two stores, and a wrapper implemented
 outside `umn-core`, which nothing is today, must report its `delegate` faithfully.
+
+## D_open_through_umn — Why does an app open its store through `MvstoreUMN.open()` rather than build the `MVStore` itself?
+
+What a node's store needs at its open is UMN's: dropping the pages old H2s leaked, before the
+store opens (`D_drop_leaked_pages`), compression, and H2's defaults, which keep the file small
+(`D_node_auto_compaction`). Once UMN moves to H2 2.x, which opens no 1.4 file
+(`R_h2_reads_one_format`), a migration joins them, and an app that skipped it would fail at every
+start. Built by each app, each step was one more an app must remember: Aedict Reader, on 0.18,
+opens its store without dropping the leaked pages, and nothing would tell it to start. So
+{MvstoreUMN.open} takes the file and does them all. Why not make the constructor taking an
+`MVStore` internal: tests and tools open stores their own way, read-only, in memory or with tuned
+timers; its KDoc marks it internal instead. The cost: a store opened through the constructor skips
+what `open()` does, a 2.x migration included.

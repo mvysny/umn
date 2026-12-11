@@ -60,17 +60,22 @@ public object JavaDocumentSerializer : DocumentSerializer {
 
 /**
  * Stores documents into H2 MVStore. Warning: [serializer] is used every time when a document is stored or retrieved!
+ * An app opens its store with [open]:
+ *
+ * ```
+ * val umn: UMN = IndexingUMN(MvstoreUMN.open(dbfile, serializer, resolver), indices)
+ * ```
  *
  * Thread-safe.
  *
  * Supports all [Serializable]/[Externalizable] keys; for more info please consult the documentation for H2 MV Store.
  *
- * The file stays small through MVStore's own auto-compaction, so open [store] with the default `autoCompactFillRate`
- * (`D_node_auto_compaction`).
- *
  * A store UMN 0.8 wrote opens empty: its untyped documents stay unread in the `ROOT` map, and every open logs an ERROR.
  *
  * @property store the underlying store to use, closed when this UMN is closed.
+ * @constructor Internal: for tests and tools that open the store their own way, say read-only, in memory or with tuned
+ * timers. It skips what [open] does before the store opens; a store opened here keeps the default `autoCompactFillRate`,
+ * or its file only grows (`D_node_auto_compaction`).
  */
 public class MvstoreUMN(private val store: MVStore, private val serializer: DocumentSerializer,
                  override val typeToClassResolver: TypeToClassResolver) : UMN {
@@ -155,26 +160,33 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
             MvstoreUMN(MVStore.open(null), serializer, typeToClassResolver)
 
         /**
-         * Rewrites [file] into a copy without the pages H2 1.4.197 and 1.4.198 leaked, if it has any; call it before
-         * anything opens the store:
+         * Opens the node's store in [file], creating it if there's none: compressed, with H2's defaults, which keep the
+         * file small (`D_node_auto_compaction`).
          *
-         * ```
-         * MvstoreUMN.dropLeakedPages(dbfile)
-         * val umn = MvstoreUMN(MVStore.Builder().compress().fileName(dbfile.path).open(), serializer, resolver)
-         * ```
-         *
-         * A leaked page keeps its chunk in the file for good, and keeps 1.4.200's background writer rewriting the store
-         * for as long as it is open (`R_mvstore_197_meta_leak`). The first call walks every map's tree, and copies the
-         * file only if a page leaked; it then marks the file checked, so every later call opens it read-only and
-         * returns. On a desktop's cold start: 0.1 s for a clean file, 0.3–1 s for a copy of up to 18 MB of live
-         * data, then a few ms; a phone takes several times that. Never throws: a failure,
-         * or too little disk for the copy, is logged and leaves the file as it was. A kill leaves the old file or the
-         * new one, whole.
+         * First rewrites the file into a copy without the pages H2 1.4.197 and 1.4.198 leaked into it, if it has any
+         * (`D_drop_leaked_pages`). A leaked page keeps its chunk in the file for good, and keeps 1.4.200's background
+         * writer rewriting the store for as long as it is open (`R_mvstore_197_meta_leak`). The first open of a file
+         * walks every map's tree, and copies the file only if a page leaked; it then marks the file checked, so every
+         * later open only reads that mark. On a desktop's cold start: 0.1 s for a clean file, 0.3–1 s for a copy of up
+         * to 18 MB of live data, then a few ms; a phone takes several times that. A failed copy, or too little disk for
+         * one, is logged and leaves the file as it was; a kill leaves the old file or the new one, whole.
          *
          * Blocks the calling thread.
          *
+         * @throws IllegalStateException if H2 can't open the file, say another process holds its lock.
+         */
+        public fun open(file: File, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver): MvstoreUMN {
+            LeakedPages.drop(file)
+            return MvstoreUMN(MVStore.Builder().compress().fileName(file.path).open(), serializer, typeToClassResolver)
+        }
+
+        /**
+         * Rewrites [file] into a copy without the pages H2 1.4.197 and 1.4.198 leaked, if it has any, as [open] does
+         * before it opens the store. A file checked once is marked, and every later call only reads the mark.
+         *
          * @return the leaked bytes the copy left behind; 0 when none, the file was checked before, or the copy failed.
          */
+        @Deprecated("MvstoreUMN.open() calls it before it opens the store; a file it checked once needs no further call")
         public fun dropLeakedPages(file: File): Long = LeakedPages.drop(file)
 
         @JvmStatic

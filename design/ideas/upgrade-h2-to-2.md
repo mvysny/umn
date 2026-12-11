@@ -20,9 +20,9 @@ none of 2.0.202's so far (`R_h2_1_4_200_drop_in`).
   Index maps: skip, `IndexingUMN` rebuilds them.
 - `Q_app_maps`: since 0.20 an app can't open a utility map (`D_store_owns_utility_maps`), so a
   `__` map the migrator doesn't know is an older release's app code's. Skip it, or copy it opaque?
-- `Q_h2_free_api`: `UMN` names no H2 type since 0.20, but `MvstoreUMN`'s constructor takes an
-  `MVStore`, and `CompositeKey` reproduces 1.4's `Object[]` order. A factory taking the `File`
-  would let the migration run inside UMN, before the store opens?
+- **The migration runs in `MvstoreUMN.open()`**, before the store opens (`D_open_through_umn`).
+  `Q_h2_free_api`: the constructor taking an `MVStore`, for tests and tools, skips it; make it
+  internal then? And `CompositeKey` reproduces 1.4's `Object[]` order.
 - **The proxy server** migrates at startup, beside `StartupCompaction`.
 - **minSdk 24:** the API level 2.x needs is unchecked.
 - **The pitch's 10-100×:** measure again on 2.x.

@@ -148,13 +148,9 @@ data class Person(val name: String, val surname: String) : Serializable
 
 fun main(args: Array<String>) {
     val dbfile = File("/home/mavi/temp/testdb.db")
-    // before opening: rewrites a file UMN 0.18 or older wrote, once, if old H2s leaked pages into it
-    MvstoreUMN.dropLeakedPages(dbfile)
-    val mvstore = MVStore.Builder().compress().fileName(dbfile.path).open()
-    
     // beware! Don't use JavaDocumentSerializer nor AutoTypeResolver for production!
     // see those classes's javadoc for more info.
-    var umn: UMN = MvstoreUMN(mvstore, JavaDocumentSerializer, AutoTypeResolver)
+    var umn: UMN = MvstoreUMN.open(dbfile, JavaDocumentSerializer, AutoTypeResolver)
     // optionally to add indices: umn = IndexingUMN(umn, umnIndices)
 
     umn.use {
@@ -167,17 +163,15 @@ fun main(args: Array<String>) {
 }
 ```
 
-Call `dropLeakedPages()` before every open, not only once: on a file UMN 0.18 or older wrote, H2
-1.4.197 and 1.4.198 may have leaked pages, which keep their chunks in the file and keep H2
-1.4.200's background writer rewriting the store for as long as it is open. The first call rewrites
-such a file; every later one returns within milliseconds. On a desktop's cold start the first call
-takes 0.1 s on a clean file and 0.3–1 s on a leaky one of up to 66 MB; a phone may take ten times
-that, so on Android make the call off the main thread. For the same reason, open every map your
-app keeps in the store beside UMN's as soon as you open the store, even one it uses rarely: MVStore
-moves only an open map's pages, so the page of a map left closed holds its chunk just the same.
+Open the store with `MvstoreUMN.open()`, which first drops the pages H2 1.4.197 and 1.4.198 may
+have leaked into a file UMN 0.18 or older wrote: they keep their chunks in the file and keep H2
+1.4.200's background writer rewriting the store for as long as it is open. The first open rewrites
+such a file; every later one checks it within milliseconds. On a desktop's cold start the first
+open takes 0.1 s on a clean file and 0.3–1 s on a leaky one of up to 66 MB; a phone may take ten
+times that, so on Android open the store off the main thread.
 
-Keep H2's default `autoCommitBufferSize`, which H2 sizes from the heap: 16 MB on a phone's 256 MB
-heap. A small buffer costs you silently. While the store sits idle, H2's background writer moves
+`open()` keeps H2's default `autoCommitBufferSize`, which H2 sizes from the heap: 16 MB on a phone's
+256 MB heap. A small buffer costs you silently, in a store a test or a tool opens itself. While the store sits idle, H2's background writer moves
 no chunk larger than the buffer, so a file an older H2 left at several times its live data stays
 that size for good. Stores H2 1.4.197 wrote, around 4× their live data, shrank to a median 1.13×
 within a few commits at the default buffer, but only to 2.4× at 256 KB. A first sync, which pulls

@@ -19,6 +19,7 @@ class LeakedPagesTest {
     private fun session(vararg ops: String): Array<String> =
         arrayOf("session", file.toString(), "ws://unused", "http://unused", "user", "pass", "plain", *ops)
 
+    @Suppress("DEPRECATION") // measures the bytes 0.15 leaked, which open() doesn't return
     @Test
     fun `the pages 0_15 leaked are dropped, the documents and indices kept`() {
         // what made 1.4.197 leak: 12 maps, as Aedict's file holds, and sessions of edits, each idling before its close

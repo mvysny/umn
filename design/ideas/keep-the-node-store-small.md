@@ -34,7 +34,8 @@ within 1.13× of their live data.
 
 ## Next
 
-- `Q_drop_on_phone`: how long does `dropLeakedPages()`'s first call take on a phone? On a desktop,
+- `Q_drop_on_phone`: how long does dropping the leaked pages, `MvstoreUMN.open()`'s first call,
+  take on a phone? On a desktop,
   a cold JVM per call: 0.12 s on clean files of 22 and 67 MB; a copy took 0.36 s for 3.5 MB to
   1.5 MB, 1.03 s for 5 MB to 1 MB (6 100 inner pages), 0.33 s for 40 MB to 4.9 MB, 0.40 s for
   45 MB to 10 MB, 0.61 s for 66 MB to 18 MB; every later call 1–3 ms. At a phone's pace (10×, a
