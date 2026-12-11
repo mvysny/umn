@@ -387,7 +387,7 @@ public class Syncer internal constructor(private val indexing: IndexingUMN,
                     client.closeQuietly()
                     return
                 }
-                puller = GlobalLogPuller(indexing, client, mutationLog.serializer, indexing.typeToClassResolver, logPointer) {
+                puller = GlobalLogPuller(indexing, client, mutationLog.serializer, indexing.store.typeToClassResolver, logPointer) {
                     pulledRecords = it
                 }
                 pusher = GlobalLogPusher(client, mutationLog.fifolog)

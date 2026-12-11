@@ -2,7 +2,6 @@ package com.gitlab.mvysny.umn.core
 
 import com.gitlab.mvysny.umn.core.IndexDef.Companion.simple
 import org.slf4j.LoggerFactory
-import java.io.Closeable
 import java.util.*
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -24,7 +23,7 @@ import kotlin.reflect.KClass
  * once built is never rebuilt: to change its [IndexDef.keyGetter] or key type, give it a new name. `D_build_index_on_open`.
  *
  * ### Implementation
- * Intercepts all calls and passes them to underlying map, but updates the indices on the fly.
+ * Takes every write to the [store], updating the indices on the fly; reads go to the store directly.
  *
  * Each key holds an array of the IDs it indexes, rewritten whole on every add or remove, so a write costs as much as the
  * documents sharing its key. Where many would, make the key tell them apart: `CompositeKey.of(categoryId, ordinal)`, queried by
@@ -44,14 +43,14 @@ internal class IndexingUMN(
     internal val store: MvstoreUMN,
     indices: Set<IndexDef<*, *, *>>,
     private val dropUtilityMap: (String) -> Unit, // a parameter so that a test can make it fail
-) : Closeable {
+) {
     constructor(store: MvstoreUMN, indices: Set<IndexDef<*, *, *>>) : this(store, indices, store::dropUtilityMap)
 
     /**
      * Prevents multiple threads from updating indices of a particular document at the same time.
      *
      * Held over the whole write, not only in [IndexImpl.registerUnregisterIndices]: threads updating one document at once
-     * could otherwise write it in another order than they update its indices.
+     * could otherwise write it in another order than they update its indices. A write with no index to update takes none.
      */
     internal val indexUpdaterGlobalLock = ReentrantLock()
 
@@ -125,6 +124,7 @@ internal class IndexingUMN(
     }
 
     fun create(document: Any, id: UUID): Boolean {
+        if (indexMap.isEmpty()) return store.create(document, id)
         return indexUpdaterGlobalLock.withLock {
             val indexUpdates = prepareIndexUpdates(document, null)(id)
             val created = store.create(document, id)
@@ -136,6 +136,7 @@ internal class IndexingUMN(
     }
 
     fun create(document: Any): UUID {
+        if (indexMap.isEmpty()) return store.create(document)
         return indexUpdaterGlobalLock.withLock {
             val prepared = prepareIndexUpdates(document, null)
             val id = store.create(document)
@@ -161,13 +162,10 @@ internal class IndexingUMN(
         return { id -> prepared.map { it(id) } }
     }
 
-    fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = store.find(id, clazz)
-
-    fun exists(id: UUID): Boolean = store.exists(id)
-
     fun delete(id: UUID) {
+        if (indexMap.isEmpty()) return store.delete(id)
         indexUpdaterGlobalLock.withLock {
-            val document: Any = find(id, Any::class) ?: return
+            val document: Any = store.find(id, Any::class) ?: return
             val indexUpdates = prepareIndexUpdates(null, document)(id)
             store.delete(id)
             indexUpdates.forEach { it() }
@@ -175,16 +173,13 @@ internal class IndexingUMN(
     }
 
     fun update(id: UUID, document: Any) {
+        if (indexMap.isEmpty()) return store.update(id, document)
         indexUpdaterGlobalLock.withLock {
-            val oldDoc: Any = get(id, Any::class)
+            val oldDoc: Any = store.get(id, Any::class)
             val indexUpdates = prepareIndexUpdates(document, oldDoc)(id)
             store.update(id, document)
             indexUpdates.forEach { it() }
         }
-    }
-
-    override fun close() {
-        store.close()
     }
 
     /**
@@ -199,19 +194,6 @@ internal class IndexingUMN(
     public fun <K : Comparable<K>, D: Any, V: Any> getIndex(index: IndexDef<K, D, V>): IndexImpl<K, D, V> {
         return indexMap[index.name] as IndexImpl<K, D, V>? ?: throw IllegalStateException("Unknown index $index, available indices: ${indexMap.keys}; pass it to UMN.open()'s indices()")
     }
-
-    val typeToClassResolver: TypeToClassResolver
-        get() = store.typeToClassResolver
-
-    fun findSerialized(id: UUID): SerializedDocument? = store.findSerialized(id)
-
-    fun getSequenceOfIDs(): Sequence<UUID> = store.getSequenceOfIDs()
-
-    fun isEmpty(): Boolean = store.isEmpty()
-
-    fun <V : Any> get(id: UUID, clazz: KClass<V>): V = store.get(id, clazz)
-
-    fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> = store.getSequenceOfSerializedDocs()
 
     // @todo implement unique index
 }

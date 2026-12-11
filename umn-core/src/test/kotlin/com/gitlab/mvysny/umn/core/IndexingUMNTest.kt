@@ -2,8 +2,10 @@ package com.gitlab.mvysny.umn.core
 
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import java.io.DataInputStream
 import java.io.Serializable
 import java.util.*
+import kotlin.reflect.KClass
 import kotlin.test.assertFailsWith
 import kotlin.test.expect
 
@@ -524,9 +526,9 @@ abstract class IndexingUmnTestBattery {
         val umn = IndexingUMN(newStorage(), indices)
         val id = umn.create(25L)
         umn.update(id, 45L)
-        expect(45L) { umn.get(id, Long::class) }
+        expect(45L) { umn.store.get(id, Long::class) }
         umn.delete(id)
-        expect(null) { umn.find(id, Long::class) }
+        expect(null) { umn.store.find(id, Long::class) }
     }
 
     @Test fun `update re-indexes a document whose type changes`() {
@@ -627,14 +629,6 @@ abstract class IndexingUmnTestBattery {
         expect(id) { umn.getIndex<String, String, String>("identity").findFirstID(For.Key("kvak")) }
         assertFailsWith<IllegalStateException> { umn.getIndex<String, String, String>("nonexisting") }
         assertFailsWith<IllegalStateException> { umn.getIndex(idxToLong) }
-    }
-
-    @Test fun `delegates the storage calls`() {
-        val storage = newStorage()
-        val umn = IndexingUMN(storage, indices)
-        val id = umn.create("kvak")
-        expect(storage.typeToClassResolver) { umn.typeToClassResolver }
-        expect(storage.findSerialized(id)!!.toList()) { umn.findSerialized(id)!!.toList() }
     }
 
     @Nested inner class IsEmpty {
@@ -902,9 +896,9 @@ abstract class IndexingUmnTestBattery {
             val umn = IndexingUMN(newStorage(), indices)
             val id = umn.create(25L)
             umn.update(id, 45L)
-            expect(45L) { umn.get(id, Long::class) }
+            expect(45L) { umn.store.get(id, Long::class) }
             umn.delete(id)
-            expect(null) { umn.find(id, Long::class) }
+            expect(null) { umn.store.find(id, Long::class) }
         }
     }
 }
@@ -928,6 +922,19 @@ class IndexingUMNTest {
         expect(false) { idx == IndexDef.simple<String, String>("other", { setOf(it) }, String::class) }
         expect(false) { idx.equals("identity") }
         expect("IndexDef(name='identity')") { idx.toString() }
+    }
+
+    @Test fun `with no index, a write reads no document`() {
+        // as when a document's class is gone
+        val unreadable = object : DocumentSerializer by JavaDocumentSerializer {
+            override fun <T : Any> deserialize(clazz: KClass<T>, din: DataInputStream): T = throw RuntimeException("simulated")
+        }
+        val storage = MvstoreUMN.inMemory(unreadable, AutoTypeResolver)
+        val umn = IndexingUMN(storage, setOf())
+        val id = umn.create("kvak")
+        umn.update(id, "foo")
+        umn.delete(id)
+        expect(false) { storage.exists(id) }
     }
 
     // tests the indexing capabilities of the IndexingUMN

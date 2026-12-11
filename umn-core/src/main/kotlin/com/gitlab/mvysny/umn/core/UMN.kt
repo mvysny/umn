@@ -28,6 +28,7 @@ import kotlin.reflect.KClass
  * Thread-safe.
  */
 public class UMN private constructor(
+    private val store: MvstoreUMN,
     private val indexing: IndexingUMN,
     private val announcing: AnnouncingUMN,
     private val sync: Syncer?,
@@ -40,15 +41,15 @@ public class UMN private constructor(
     /**
      * @param clazz only casts: the type stored with the document decides what it deserializes into.
      */
-    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = announcing.find(id, clazz)
+    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = store.find(id, clazz)
 
     /**
      * @param clazz only casts: the type stored with the document decides what it deserializes into.
      * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = announcing.get(id, clazz)
+    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = store.get(id, clazz)
 
-    public fun exists(id: UUID): Boolean = announcing.exists(id)
+    public fun exists(id: UUID): Boolean = store.exists(id)
 
     /**
      * @throws IllegalArgumentException if there's no document [id].
@@ -64,9 +65,9 @@ public class UMN private constructor(
      * Every document's ID, in no particular order, read lazily. Documents may be changed or deleted while it is walked; it
      * doesn't see that, so it may return the ID of a document deleted meanwhile.
      */
-    public fun getSequenceOfIDs(): Sequence<UUID> = announcing.getSequenceOfIDs()
+    public fun getSequenceOfIDs(): Sequence<UUID> = store.getSequenceOfIDs()
 
-    public fun isEmpty(): Boolean = announcing.isEmpty()
+    public fun isEmpty(): Boolean = store.isEmpty()
 
     /**
      * Runs [block], committing its changes once, as it returns, rather than each as it's made: for many changes in a row,
@@ -89,7 +90,7 @@ public class UMN private constructor(
         try {
             return block()
         } finally {
-            indexing.store.commit()
+            store.commit()
         }
     }
 
@@ -115,7 +116,7 @@ public class UMN private constructor(
             close()
             awaitClose()
         }
-        announcing.close()
+        store.close()
     }
 
     /**
@@ -219,7 +220,7 @@ public class UMN private constructor(
         private fun build(store: MvstoreUMN, serializer: DocumentSerializer, options: Options): UMN = try {
             val indexing = IndexingUMN(store, options.indices)
             val syncer = options.clientProvider?.let { Syncer(indexing, serializer, it, options.forceRestartSync, options.backoff) }
-            UMN(indexing, AnnouncingUMN(indexing, syncer?.mutationLog), syncer)
+            UMN(store, indexing, AnnouncingUMN(indexing, syncer?.mutationLog), syncer)
         } catch (t: Throwable) {
             // else the file stays locked until the JVM exits
             runCatching { store.close() }.exceptionOrNull()?.let { t.addSuppressed(it) }

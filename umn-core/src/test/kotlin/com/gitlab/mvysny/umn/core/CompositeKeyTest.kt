@@ -89,7 +89,7 @@ class CompositeKeyTest {
             { doc -> setOf(CompositeKey.of(doc.substringBefore(':'), doc.substringAfter(':').toFloat())) }, String::class)
         private val keys = listOf(CompositeKey.of("a", 2f), CompositeKey.of("a", 10f), CompositeKey.of("b", 1f))
 
-        private fun open() = IndexingUMN(createMvstoreUMN(file), setOf(idx))
+        private fun open() = UMN.open(MVStore.open(file), JavaDocumentSerializer, AutoTypeResolver) { indices(idx) }
 
         private fun writeKeys() {
             open().use { umn -> listOf("b:1", "a:10", "a:2").forEach { umn.create(it) } }
@@ -98,7 +98,7 @@ class CompositeKeyTest {
         @Test fun `read back as CompositeKeys, in order`() {
             writeKeys()
             open().use { umn ->
-                val index = umn.getIndex(idx)
+                val index = umn.index(idx)
                 expect(keys) { index.keySequence(For.all()).toList() }
                 expect(listOf("a:2", "a:10")) { index.findAllDocs(For.prefix(CompositeKey.of("a"))).values.toList() }
             }

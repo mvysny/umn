@@ -167,6 +167,23 @@ Once the facade reads from the store: the reads each wrapper forwards, the `type
 forwarding, the `close()` chain (the facade closes the syncer, then the store), `findSerialized`
 from the public API. And the shortcut for an empty index set.
 
+As built, awaiting the owner's review (2026-12-11):
+
+- The facade holds the store too: it reads from it, commits a batch without sync on it, and closes
+  it after the syncer. `AnnouncingUMN` keeps its three writes, `create(document, id)` gone with the
+  rest, as pulled records apply below it; `IndexingUMN` keeps its four writes and `getIndex`.
+  Neither is `Closeable`. The syncer, the puller and `DocumentUpdated.applyTo` reach the store as
+  `IndexingUMN.store`.
+- `findSerialized` stays on the store, for its `getSequenceOfSerializedDocs()` and
+  `umn-compat-0.15`'s `Golden`.
+- With no index, `IndexingUMN`'s writes go straight to the store, taking no lock and reading no
+  old document, as 0.19 wrote without `IndexingUMN`: no CHANGELOG line, since no release ever read
+  it. A document that no longer deserializes then still updates and deletes; `IndexingUMNTest`
+  checks that.
+- `SyncingUMN.kt` is `Syncer.kt`, and `SyncingUMNTest` `SyncerTest`, with `research.md`'s cite.
+  `CompositeKeyTest`'s on-disk tests open through the facade, as `IndexingUMN` no longer closes.
+- `getIndex(name)` stays: only tests call it, one over a star-projected `IndexDef`.
+
 ### Later, optional, each a small step of its own
 
 - **The lock gap.** `IndexingUMN` releases its lock before `AnnouncingUMN` appends the record, so

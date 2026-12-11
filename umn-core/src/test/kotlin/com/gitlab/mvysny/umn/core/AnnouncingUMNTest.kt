@@ -31,10 +31,14 @@ abstract class AnnouncingTestBattery {
      */
     internal abstract fun newStorage(): MvstoreUMN
 
+    private lateinit var storage: MvstoreUMN
     private lateinit var umn: AnnouncingUMN
     private lateinit var log: MutationLog
-    @BeforeEach fun createUmn() { newStorage().mutationLog(JavaDocumentSerializer).apply { umn = first; log = second } }
-    @AfterEach fun closeUmn() { umn.close() }
+    @BeforeEach fun createUmn() {
+        storage = newStorage()
+        storage.mutationLog(JavaDocumentSerializer).apply { umn = first; log = second }
+    }
+    @AfterEach fun closeUmn() { storage.close() }
 
     @Test fun `initially the log is empty`() {
         expect(listOf()) { log.drain() }
@@ -75,15 +79,6 @@ class AnnouncingUMNTest {
         }
     }
 
-    @Test fun `findSerialized delegates`() {
-        val storage = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
-        val umn = AnnouncingUMN(IndexingUMN(storage, setOf()), object : AnnouncingUMN.Listener {
-            override fun onRecord(logRecord: LogRecord) {}
-        })
-        val id = umn.create("kvak")
-        expect(storage.findSerialized(id)!!.toList()) { umn.findSerialized(id)!!.toList() }
-    }
-
     @Nested inner class LogRecords {
         private val stringType = AutoTypeResolver.toType(String::class)
         private val umn = IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), setOf())
@@ -101,7 +96,7 @@ class AnnouncingUMNTest {
 
         @Test fun `DocumentCreated2 deserializes as DocumentCreated`() {
             val id = umn.create("kvak")
-            val record = LogRecord.DocumentCreated2(umn.findSerialized(id)!!, id)
+            val record = LogRecord.DocumentCreated2(umn.store.findSerialized(id)!!, id)
             expect(LogRecord.DocumentCreated("kvak", stringType, id)) { record.roundTrip() }
             assertFailsWith<IllegalStateException> { record.applyTo(umn) }
         }
@@ -114,14 +109,14 @@ class AnnouncingUMNTest {
         @Test fun `applying records`() {
             val id = UUID.randomUUID()
             LogRecord.DocumentCreated("kvak", stringType, id).applyTo(umn)
-            expect("kvak") { umn.get(id, String::class) }
+            expect("kvak") { umn.store.get(id, String::class) }
             LogRecord.DocumentUpdated("foo", stringType, id).applyTo(umn)
-            expect("foo") { umn.get(id, String::class) }
+            expect("foo") { umn.store.get(id, String::class) }
             LogRecord.DocumentDeleted(id).applyTo(umn)
-            expect(false) { umn.exists(id) }
+            expect(false) { umn.store.exists(id) }
             // an update of a deleted document must not resurrect it
             LogRecord.DocumentUpdated("bar", stringType, id).applyTo(umn)
-            expect(false) { umn.exists(id) }
+            expect(false) { umn.store.exists(id) }
         }
     }
 }

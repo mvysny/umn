@@ -31,7 +31,7 @@ private fun syncingNode(store: MVStore = MVStore.open(null), start: Boolean = fa
         this.backoff = backoff
     }.apply { if (start) syncer.start() }
 
-class SyncingUMNTest {
+class SyncerTest {
     private lateinit var log: InMemoryGlobalLog
     @BeforeEach fun createLog() { log = InMemoryGlobalLog() }
 

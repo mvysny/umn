@@ -187,7 +187,7 @@ where a claim came from, so the prose doesn't repeat it.
   map's root first, and both writes land before it takes the other's. **[src]**
 - A node pulling records, 3 000 maps opened between `ROOT2` and its log pointer, a `commit()` from
   another thread, then `closeImmediately()`: the stored pointer stood 6 to 79 records past what
-  `ROOT2` held, in 5 runs of 5. **[verified 2026-11-20, 1.4.200]** (`SyncingUMNTest`)
+  `ROOT2` held, in 5 runs of 5. **[verified 2026-11-20, 1.4.200]** (`SyncerTest`)
 - `Builder.autoCommitDisabled()` sets only `autoCommitDelay` to 0, stopping the background writer.
   `autoCommitMemory` is final, so a write past it still stores, from the writing thread
   (`beforeWrite()`). **[src]**

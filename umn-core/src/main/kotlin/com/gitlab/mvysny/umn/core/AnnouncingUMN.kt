@@ -1,10 +1,8 @@
 package com.gitlab.mvysny.umn.core
 
-import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.util.*
-import kotlin.reflect.KClass
 
 /**
  * Announces all mutate operations made to this UMN (such as create document, modify document and delete document) to given [listener].
@@ -14,7 +12,7 @@ import kotlin.reflect.KClass
  * @property indexing every operation goes through it.
  * @property listener notified of mutate operations; null announces nothing, for a node with no sync.
  */
-internal class AnnouncingUMN(private val indexing: IndexingUMN, val listener: Listener?) : Closeable {
+internal class AnnouncingUMN(private val indexing: IndexingUMN, val listener: Listener?) {
     /**
      * Listens on log events (on all mutation operations). May be called from multiple threads at once.
      */
@@ -31,23 +29,15 @@ internal class AnnouncingUMN(private val indexing: IndexingUMN, val listener: Li
         public fun onRecord(logRecord: LogRecord)
     }
 
-    fun create(document: Any, id: UUID): Boolean = indexing.create(document, id)
-
     fun create(document: Any): UUID {
         val id = indexing.create(document)
-        listener?.onRecord(LogRecord.DocumentCreated(document, typeToClassResolver.toType(document.javaClass.kotlin), id))
+        listener?.onRecord(LogRecord.DocumentCreated(document, typeOf(document), id))
         return id
     }
 
-    fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = indexing.find(id, clazz)
-
-    fun <V : Any> get(id: UUID, clazz: KClass<V>): V = indexing.get(id, clazz)
-
-    fun exists(id: UUID): Boolean = indexing.exists(id)
-
     fun update(id: UUID, document: Any) {
         indexing.update(id, document)
-        listener?.onRecord(LogRecord.DocumentUpdated(document, typeToClassResolver.toType(document.javaClass.kotlin), id))
+        listener?.onRecord(LogRecord.DocumentUpdated(document, typeOf(document), id))
     }
 
     fun delete(id: UUID) {
@@ -55,20 +45,7 @@ internal class AnnouncingUMN(private val indexing: IndexingUMN, val listener: Li
         listener?.onRecord(LogRecord.DocumentDeleted(id))
     }
 
-    override fun close() {
-        indexing.close()
-    }
-
-    fun findSerialized(id: UUID): SerializedDocument? = indexing.findSerialized(id)
-
-    val typeToClassResolver: TypeToClassResolver
-        get() = indexing.typeToClassResolver
-
-    fun getSequenceOfIDs(): Sequence<UUID> = indexing.getSequenceOfIDs()
-
-    fun isEmpty(): Boolean = indexing.isEmpty()
-
-    fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> = indexing.getSequenceOfSerializedDocs()
+    private fun typeOf(document: Any): DocType = indexing.store.typeToClassResolver.toType(document.javaClass.kotlin)
 }
 
 /**
@@ -160,7 +137,7 @@ public sealed class LogRecord(public open val id: UUID) {
      */
     public data class DocumentUpdated(val document: Any, val type: DocType, override val id: UUID) : LogRecord(id) {
         override fun applyTo(umn: IndexingUMN) {
-            if (umn.exists(id)) {
+            if (umn.store.exists(id)) {
                 umn.update(id, document)
             }
         }

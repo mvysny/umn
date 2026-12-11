@@ -53,7 +53,7 @@ lengths it last saw, `Q_detect_restore`). A new client stores the ID in a node-l
 - **How the ID reaches the client** without a new message type: as a response header on the
   websocket upgrade, which 0.15 clients ignore. Is a new header within
   `D_frozen_0_15_formats`, which freezes "headers"? `Q_wire`.
-- `SyncingUMN` already rewinds with `forceRestartSync`; Aedict never passes it.
+- `Syncer` already rewinds with `forceRestartSync`; Aedict never passes it.
 - **Re-push**: replaying the log from 0 restores the log's state, but a document the node
   changed after the backup has to be pushed again, or it stays on this node alone. Pushing every
   document as `DocumentUpdated` heals the log; a sibling's newer edit loses to the older copy,
