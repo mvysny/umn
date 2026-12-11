@@ -165,7 +165,7 @@ have leaked into a file UMN 0.18 or older wrote: they keep their chunks in the f
 1.4.200's background writer rewriting the store for as long as it is open. The first open rewrites
 such a file; every later one checks it within milliseconds. On a desktop's cold start the first
 open takes 0.1 s on a clean file and 0.3–1 s on a leaky one of up to 66 MB; a phone may take ten
-times that, so on Android open the store off the main thread.
+times that ([Opening on Android's main thread](#opening-on-androids-main-thread)).
 
 `open()` keeps H2's default `autoCommitBufferSize`, which H2 sizes from the heap: 16 MB on a phone's
 256 MB heap. A small buffer costs you silently, in a store a test or a tool opens itself. While the store sits idle, H2's background writer moves
@@ -173,6 +173,20 @@ no chunk larger than the buffer, so a file an older H2 left at several times its
 that size for good. Stores H2 1.4.197 wrote, around 4× their live data, shrank to a median 1.13×
 within a few commits at the default buffer, but only to 2.4× at 256 KB. A first sync, which pulls
 the user's whole log, also runs about 10× longer at 256 KB.
+
+### Opening on Android's main thread
+
+`UMN.open()` may run on Android's main thread, in `Application.onCreate()` for example: an open
+with nothing to migrate takes a fraction of a second. Two opens do more, once each, and on a large
+store either one blocks the main thread for seconds:
+
+* the first open of a leaky file, which rewrites it (above);
+* the first open given a new index, which walks every document to build it ([Index](#index)).
+
+Android may report that freeze as an ANR (Application Not Responding): a user who taps during it
+gets the "isn't responding" dialog, and its "Close app" kills the open. A killed index build
+starts over at the next open, so on a store slow enough, every launch may end the same way. If
+your users' stores may be that large, open the store off the main thread.
 
 # Documentation
 
@@ -243,8 +257,8 @@ However, keep in mind:
 * Provide the same set of indices every time you open the UMN database.
   * A new index is built over the existing documents when `UMN.open()` is first given it: the
     open walks and deserializes every document once, so that one open takes as long as
-    reading the whole database. On Android, open it off the main thread: a dictionary-sized
-    database takes seconds, close to the 5-second ANR limit.
+    reading the whole database: seconds on a phone, for a large one
+    ([Opening on Android's main thread](#opening-on-androids-main-thread)).
   * An index is built once and never rebuilt. To change its indexing function or key type, give it
     a new name; the old name, no longer passed, gets its entries cleared. Its key class may then
     be deleted: clearing reads no key. An open without `indices()` clears every index.
