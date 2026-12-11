@@ -186,11 +186,11 @@ As built, awaiting the owner's review (2026-12-11):
 
 ### Later, optional, each a small step of its own
 
-- **The lock gap.** `IndexingUMN` releases its lock before `AnnouncingUMN` appends the record, so
+- **The lock gap.** `IndexingUMN` releases its lock before the facade appends the record, so
   two threads writing one document may log in the other order than they stored it. A node
-  replaying its own records heals that. After step 2, `AnnouncingUMN` holds a typed
-  `IndexingUMN` and can run the write and the append under its lock, which is reentrant. Read
-  from the code, not reproduced.
+  replaying its own records heals that. The facade can run the write and the append under that
+  lock, which is reentrant; with sync and no index too, where the write takes none now. Read from
+  the code, not reproduced.
 - **Naming the store for its job.** `MvstoreUMN` is no `UMN` after step 2. Its core is the node's
   one `MVStore`: the commit a document, its index entries and its outgoing record share
   (`R_mvstore_store_per_map`), and the disk format `D_frozen_0_15_formats` freezes (map names, the
@@ -199,7 +199,11 @@ As built, awaiting the owner's review (2026-12-11):
   a `DocumentMap` beside `UtilityMap` for `ROOT2`, the type-tagged serialization and the document
   operations. Why not `DocumentStore`: it names the smallest of its three jobs, and hides the one
   that matters; whoever needs node-local state might open a second `MVStore`, outside the commit.
-- **The facade runs each write itself**, `AnnouncingUMN` folded in:
+- **The facade runs each write itself.** Half done (the owner, 2026-12-11): `AnnouncingUMN` is
+  folded into the facade, which appends to the `MutationLog` itself; `LogRecordTest` and
+  `UMNTest.RecordsEachChange` took over its tests. Not into `MvstoreUMN`: the puller's records,
+  applied through the store's own `update` and `delete`, would be logged again, and the append's
+  commit would land between the document and its index entries. What's left:
 
   ```kotlin
   public fun update(id: UUID, document: Any): Unit = writeLock.withLock {

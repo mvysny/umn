@@ -96,37 +96,39 @@ abstract class MutationLogTestBattery {
     private lateinit var storage: MvstoreUMN
     @BeforeEach fun createStorage() { storage = newStorage() }
     @AfterEach fun closeStorage() { storage.close() }
+    private fun mutationLog(forceRepopulate: Boolean = false) =
+        MutationLog(storage, "MUTATION_LOG", JavaDocumentSerializer, forceRepopulate)
     @Nested inner class InitialPopulation {
         @Test fun `initial population ignores deleted documents`() {
             storage.delete(storage.create("kvak"))
-            val log = storage.mutationLog(JavaDocumentSerializer).second
+            val log = mutationLog()
             expect(listOf()) { log.drain() }
         }
         @Test fun `drain cleans the log`() {
             val id = storage.create("kvak")
             storage.update(id, "foo")
-            val log = storage.mutationLog(JavaDocumentSerializer).second
+            val log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("foo", AutoTypeResolver.toType(String::class), id))) { log.drain() }
             expect(listOf()) { log.drain() }
         }
         @Test fun `initial population does not pick document updates`() {
             val id = storage.create("kvak")
             storage.update(id, "foo")
-            val log = storage.mutationLog(JavaDocumentSerializer).second
+            val log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("foo", AutoTypeResolver.toType(String::class), id))) { log.drain() }
         }
         @Test fun `initial population runs only once`() {
             val id = storage.create("kvak")
-            var log = storage.mutationLog(JavaDocumentSerializer).second
+            var log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("kvak", AutoTypeResolver.toType(String::class), id))) { log.drain() }
-            log = storage.mutationLog(JavaDocumentSerializer).second
+            log = mutationLog()
             expect(listOf()) { log.drain() }
         }
         @Test fun `repopulation causes log to be populated two times`() {
             val id = storage.create("kvak")
-            var log = storage.mutationLog(JavaDocumentSerializer).second
+            var log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("kvak", AutoTypeResolver.toType(String::class), id))) { log.drain() }
-            log = storage.mutationLog(JavaDocumentSerializer, true).second
+            log = mutationLog(forceRepopulate = true)
             expect(listOf(LogRecord.DocumentCreated("kvak", AutoTypeResolver.toType(String::class), id))) { log.drain() }
         }
     }

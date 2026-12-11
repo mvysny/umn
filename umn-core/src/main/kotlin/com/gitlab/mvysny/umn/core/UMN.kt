@@ -2,6 +2,7 @@ package com.gitlab.mvysny.umn.core
 
 import com.gitlab.mvysny.umn.sync.Backoff
 import com.gitlab.mvysny.umn.sync.GlobalLogClient
+import com.gitlab.mvysny.umn.sync.MutationLog
 import com.gitlab.mvysny.umn.sync.Syncer
 import org.h2.mvstore.MVStore
 import java.io.Closeable
@@ -30,13 +31,22 @@ import kotlin.reflect.KClass
 public class UMN private constructor(
     private val store: MvstoreUMN,
     private val indexing: IndexingUMN,
-    private val announcing: AnnouncingUMN,
     private val sync: Syncer?,
 ) : Closeable {
     /**
+     * Records each change for the global log once the change is made: a record that fails to append throws, the change
+     * kept. A record applied by the puller goes to [indexing], so it's never recorded again.
+     */
+    private val log: MutationLog? = sync?.mutationLog
+
+    /**
      * Stores [document] under a new ID, which it returns.
      */
-    public fun create(document: Any): UUID = announcing.create(document)
+    public fun create(document: Any): UUID {
+        val id = indexing.create(document)
+        log?.onRecord(LogRecord.DocumentCreated(document, typeOf(document), id))
+        return id
+    }
 
     /**
      * @param clazz only casts: the type stored with the document decides what it deserializes into.
@@ -54,12 +64,20 @@ public class UMN private constructor(
     /**
      * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun update(id: UUID, document: Any): Unit = announcing.update(id, document)
+    public fun update(id: UUID, document: Any) {
+        indexing.update(id, document)
+        log?.onRecord(LogRecord.DocumentUpdated(document, typeOf(document), id))
+    }
 
     /**
      * Deletes the document [id]; does nothing if there's none.
      */
-    public fun delete(id: UUID): Unit = announcing.delete(id)
+    public fun delete(id: UUID) {
+        indexing.delete(id)
+        log?.onRecord(LogRecord.DocumentDeleted(id))
+    }
+
+    private fun typeOf(document: Any): DocType = store.typeToClassResolver.toType(document.javaClass.kotlin)
 
     /**
      * Every document's ID, in no particular order, read lazily. Documents may be changed or deleted while it is walked; it
@@ -85,8 +103,7 @@ public class UMN private constructor(
      * commits.
      */
     public fun <T> batch(block: () -> T): T {
-        val log = sync?.mutationLog
-        if (log != null) return log.batch(block)
+        log?.let { return it.batch(block) }
         try {
             return block()
         } finally {
@@ -220,7 +237,7 @@ public class UMN private constructor(
         private fun build(store: MvstoreUMN, serializer: DocumentSerializer, options: Options): UMN = try {
             val indexing = IndexingUMN(store, options.indices)
             val syncer = options.clientProvider?.let { Syncer(indexing, serializer, it, options.forceRestartSync, options.backoff) }
-            UMN(store, indexing, AnnouncingUMN(indexing, syncer?.mutationLog), syncer)
+            UMN(store, indexing, syncer)
         } catch (t: Throwable) {
             // else the file stays locked until the JVM exits
             runCatching { store.close() }.exceptionOrNull()?.let { t.addSuppressed(it) }

@@ -186,12 +186,11 @@ a burst's changes share commits: a change that returned could still be lost, if 
 milliseconds, and one change's milliseconds are well accepted, a burst having {batch}. Why not
 append the record before writing the document, so that a tear leaves only a record the node
 applies again: a `keyGetter` that throws would leave pushed a record the node itself can't apply,
-and the sync stalls on it; {AnnouncingUMN.Listener} promises the change is already made; and
-`create(document)` takes its ID from the delegate. Why not let UMN own every commit, auto-commit
-off and each change under a lock the committer waits on: exact, and free per change, but
-`autoCommitDisabled()` leaves the full-buffer commit on (`R_mvstore_store_per_map`), so the app's
-builder would also have to pass `autoCommitBufferSize(0)`, silently wrong if forgotten, and every
-wrapper would take the lock.
+and the sync stalls on it; and `create(document)` takes its ID from the write. Why not let UMN
+own every commit, auto-commit off and each change under a lock the committer waits on: exact,
+and free per change, but `autoCommitDisabled()` leaves the full-buffer commit on
+(`R_mvstore_store_per_map`), so the app's builder would also have to pass
+`autoCommitBufferSize(0)`, silently wrong if forgotten, and every wrapper would take the lock.
 
 ## D_refill_rewinds — Why does every refill of a node's outgoing buffer rewind its log pointer rather than `forceRestartSync` rewinding it?
 

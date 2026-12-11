@@ -19,8 +19,7 @@ import kotlin.concurrent.thread
  * todo what if one client sends 'update' and dies, another updates to something else, and then
  * the first client re-sends the first 'update'?
  *
- * Typically used in conjunction with [AnnouncingUMN] which announces all mutation ops which are
- * then pushed by this class to the global log.
+ * The [buffer] is [MutationLog.fifolog], holding a record of each change made through the [UMN].
  *
  * Starts by re-sending every unACKed item: a previous pusher may have polled items it never
  * delivered. Once [close] returns, ACKs are ignored.
@@ -82,8 +81,8 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
 }
 
 /**
- * Polls given [globalLogClient] for new records and stores them into the [umn], below the [AnnouncingUMN]: a record applied
- * there would be announced, and sent back to the global log.
+ * Polls given [globalLogClient] for new records and stores them into the [umn], below the [UMN] facade: a record applied
+ * through the facade would be recorded, and sent back to the global log.
  *
  * Note: items already applied in this UMN will too be published via [GlobalLogPusher],
  * pulled via this class and applied back to the UMN. This is fine since

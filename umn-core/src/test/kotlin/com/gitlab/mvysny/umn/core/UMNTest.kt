@@ -2,6 +2,7 @@ package com.gitlab.mvysny.umn.core
 
 import com.gitlab.mvysny.umn.sync.InMemoryGlobalLog
 import org.h2.mvstore.MVStore
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -38,6 +39,32 @@ class UMNTest {
         override fun newUmn(): UMN = openOnFile {
             indices(idxHashCode)
             sync { InMemoryGlobalLog().newClient() }
+        }
+    }
+
+    @Nested inner class RecordsEachChange {
+        private val umn = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver) { sync { InMemoryGlobalLog().newClient() } }
+        private val stringType = AutoTypeResolver.toType(String::class)
+        private fun recorded(): List<LogRecord> = umn.syncer.mutationLog.drain()
+        @AfterEach fun closeUmn() { umn.close() }
+
+        @Test fun `initially nothing`() {
+            expect(listOf()) { recorded() }
+        }
+        @Test fun `a create`() {
+            val id = umn.create("kvak")
+            expect(listOf(LogRecord.DocumentCreated("kvak", stringType, id))) { recorded() }
+        }
+        @Test fun `a create and an update`() {
+            val id = umn.create("kvak")
+            umn.update(id, "foo")
+            expect(listOf(LogRecord.DocumentCreated("kvak", stringType, id), LogRecord.DocumentUpdated("foo", stringType, id))) { recorded() }
+        }
+        @Test fun `a create and a delete, drained once`() {
+            val id = umn.create("kvak")
+            umn.delete(id)
+            expect(listOf(LogRecord.DocumentCreated("kvak", stringType, id), LogRecord.DocumentDeleted(id))) { recorded() }
+            expect(listOf()) { recorded() }
         }
     }
 

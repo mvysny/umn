@@ -5,50 +5,6 @@ import java.io.DataOutputStream
 import java.util.*
 
 /**
- * Announces all mutate operations made to this UMN (such as create document, modify document and delete document) to given [listener].
- * The operation takes effect even if the listener fails.
- *
- * Thread-safe.
- * @property indexing every operation goes through it.
- * @property listener notified of mutate operations; null announces nothing, for a node with no sync.
- */
-internal class AnnouncingUMN(private val indexing: IndexingUMN, val listener: Listener?) {
-    /**
-     * Listens on log events (on all mutation operations). May be called from multiple threads at once.
-     */
-    public interface Listener {
-        /**
-         * Invoked for all mutation operations performed on the UMN. The UMN operation blocks until the listener is done;
-         * it's therefore important that the listener runs quickly.
-         *
-         * The operation has already been performed. If listener fails, the exception is propagated outwards, but that won't
-         * rollback the operation itself.
-         * @param logRecord the record containing all info about the mutation. Only the following record types are reported:
-         * [LogRecord.DocumentCreated], [LogRecord.DocumentUpdated], [LogRecord.DocumentDeleted].
-         */
-        public fun onRecord(logRecord: LogRecord)
-    }
-
-    fun create(document: Any): UUID {
-        val id = indexing.create(document)
-        listener?.onRecord(LogRecord.DocumentCreated(document, typeOf(document), id))
-        return id
-    }
-
-    fun update(id: UUID, document: Any) {
-        indexing.update(id, document)
-        listener?.onRecord(LogRecord.DocumentUpdated(document, typeOf(document), id))
-    }
-
-    fun delete(id: UUID) {
-        indexing.delete(id)
-        listener?.onRecord(LogRecord.DocumentDeleted(id))
-    }
-
-    private fun typeOf(document: Any): DocType = indexing.store.typeToClassResolver.toType(document.javaClass.kotlin)
-}
-
-/**
  * The class itself is not meant to be [Serializable] since that is unpredictable, slow and tends to differ between JVMs.
  * Instead, use [LogRecord.toByteArray] and [LogRecord.fromByteArray].
  * @property id the ID of the document being created, updated or deleted.

@@ -18,8 +18,8 @@ private object FailingSerializer : DocumentSerializer {
 }
 
 /**
- * Holds the mutation log of the UMN database, since the beginning of the database.
- * Just pass this instance to [AnnouncingUMN]'s constructor, to get it populated.
+ * Holds the mutation log of the UMN database, since the beginning of the database: each change made since is appended
+ * through [onRecord].
  *
  * The log is MUTABLE. By reading, the log entries are removed from the log. This is intentional: this class
  * is intended to be used by the [Syncer] which pushes all changes to the server; pushed logs are no longer necessary
@@ -39,7 +39,7 @@ internal class MutationLog(
         public val serializer: DocumentSerializer,
         public val forceRepopulate: Boolean,
         onPopulate: () -> Unit
-) : AnnouncingUMN.Listener {
+) {
     constructor(umn: MvstoreUMN, bufferName: String, serializer: DocumentSerializer, forceRepopulate: Boolean) :
         this(umn, bufferName, serializer, forceRepopulate, {})
 
@@ -86,9 +86,12 @@ internal class MutationLog(
         }
     }
 
-    override fun onRecord(logRecord: LogRecord) {
+    /**
+     * Appends [logRecord], the record of a change already made, then commits, storing the two together before the change
+     * returns (`D_commit_per_local_edit`); in a [batch], the batch commits instead.
+     */
+    fun onRecord(logRecord: LogRecord) {
         fifolog.append(logRecord.toByteArray(serializer))
-        // stores the document and this record together, before the edit returns: `D_commit_per_local_edit`
         if (batchDepth.get() == 0) umn.commit()
     }
 
