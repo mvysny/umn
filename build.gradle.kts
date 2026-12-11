@@ -34,7 +34,7 @@ kover.reports.filters.excludes {
 
 allprojects {
     group = "com.gitlab.mvysny.umn"
-    version = "0.20"
+    version = "0.21-SNAPSHOT"
     repositories {
         mavenCentral()
     }
