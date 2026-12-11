@@ -180,15 +180,6 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
             return MvstoreUMN(MVStore.Builder().compress().fileName(file.path).open(), serializer, typeToClassResolver)
         }
 
-        /**
-         * Rewrites [file] into a copy without the pages H2 1.4.197 and 1.4.198 leaked, if it has any, as [open] does
-         * before it opens the store. A file checked once is marked, and every later call only reads the mark.
-         *
-         * @return the leaked bytes the copy left behind; 0 when none, the file was checked before, or the copy failed.
-         */
-        @Deprecated("MvstoreUMN.open() calls it before it opens the store; a file it checked once needs no further call")
-        public fun dropLeakedPages(file: File): Long = LeakedPages.drop(file)
-
         @JvmStatic
         private val log = LoggerFactory.getLogger(MvstoreUMN::class.java)
     }
