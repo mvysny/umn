@@ -15,20 +15,11 @@ public sealed class LogRecord(public open val id: UUID) {
      * Serializes this log record into a byte array.
      */
     public fun toByteArray(serializer: DocumentSerializer): ByteArray = serializeData { writeTo(this, serializer) }
-    /**
-     * Applies this record to the [umn]: it either creates a ducment with given ID, updates it or deletes it, based on the
-     * type of this record.
-     */
-    internal abstract fun applyTo(umn: IndexingUMN)
 
     /**
      * A [document] with given [type] has been created.
      */
     public data class DocumentCreated(val document: Any, val type: DocType, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: IndexingUMN) {
-            umn.create(document, id)
-        }
-
         override fun writeTo(dout: DataOutputStream, serializer: DocumentSerializer) {
             dout.writeByte(TYPE_DOCUMENT_CREATED)
             dout.writeLong(id.leastSignificantBits)
@@ -55,10 +46,6 @@ public sealed class LogRecord(public open val id: UUID) {
      * @property serializedDocumentWithType serialized document
      */
     public class DocumentCreated2(public val serializedDocumentWithType: SerializedDocument, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: IndexingUMN) {
-            throw IllegalStateException("Should not be called")
-        }
-
         override fun writeTo(dout: DataOutputStream, serializer: DocumentSerializer) {
             dout.writeByte(TYPE_DOCUMENT_CREATED)
             dout.writeLong(id.leastSignificantBits)
@@ -73,10 +60,6 @@ public sealed class LogRecord(public open val id: UUID) {
      * A document with given [id] has been deleted.
      */
     public data class DocumentDeleted(override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: IndexingUMN) {
-            umn.delete(id)
-        }
-
         override fun writeTo(dout: DataOutputStream, serializer: DocumentSerializer) {
             dout.writeByte(TYPE_DOCUMENT_DELETED)
             dout.writeLong(id.leastSignificantBits)
@@ -92,12 +75,6 @@ public sealed class LogRecord(public open val id: UUID) {
      * A document with [id] and given [type] has been updated to [document].
      */
     public data class DocumentUpdated(val document: Any, val type: DocType, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: IndexingUMN) {
-            if (umn.store.exists(id)) {
-                umn.update(id, document)
-            }
-        }
-
         override fun writeTo(dout: DataOutputStream, serializer: DocumentSerializer) {
             dout.writeByte(TYPE_DOCUMENT_UPDATED)
             dout.writeLong(id.leastSignificantBits)

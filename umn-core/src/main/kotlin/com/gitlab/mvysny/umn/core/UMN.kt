@@ -8,6 +8,8 @@ import org.h2.mvstore.MVStore
 import java.io.Closeable
 import java.io.File
 import java.util.*
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.reflect.KClass
 
 /**
@@ -30,22 +32,41 @@ import kotlin.reflect.KClass
  */
 public class UMN private constructor(
     private val store: MvstoreUMN,
-    private val indexing: IndexingUMN,
-    private val sync: Syncer?,
+    internal val indices: Indices,
+    options: Options,
 ) : Closeable {
     /**
+     * Held over each write, from reading the document it replaces to recording the change: threads changing one document
+     * at once then store it, index it and record it in one order.
+     */
+    private val writeLock = ReentrantLock()
+
+    private val sync: Syncer? = options.clientProvider?.let {
+        Syncer(store, ::applyPulled, it, options.forceRestartSync, options.backoff)
+    }
+
+    /**
      * Records each change for the global log once the change is made: a record that fails to append throws, the change
-     * kept. A record applied by the puller goes to [indexing], so it's never recorded again.
+     * kept.
      */
     private val log: MutationLog? = sync?.mutationLog
 
     /**
      * Stores [document] under a new ID, which it returns.
      */
-    public fun create(document: Any): UUID {
-        val id = indexing.create(document)
+    public fun create(document: Any): UUID = writeLock.withLock {
+        val entriesFor = indices.prepare(document, null)
+        val id = store.create(document)
+        // the value IDs need the ID the write assigns: one that fails takes the document back out
+        val writeEntries = try {
+            entriesFor(id)
+        } catch (t: Throwable) {
+            runCatching { store.delete(id) }.exceptionOrNull()?.let { t.addSuppressed(it) }
+            throw t
+        }
+        writeEntries()
         log?.onRecord(LogRecord.DocumentCreated(document, typeOf(document), id))
-        return id
+        id
     }
 
     /**
@@ -64,17 +85,52 @@ public class UMN private constructor(
     /**
      * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun update(id: UUID, document: Any) {
-        indexing.update(id, document)
+    public fun update(id: UUID, document: Any): Unit = writeLock.withLock {
+        replace(id, document)
         log?.onRecord(LogRecord.DocumentUpdated(document, typeOf(document), id))
     }
 
     /**
      * Deletes the document [id]; does nothing if there's none.
      */
-    public fun delete(id: UUID) {
-        indexing.delete(id)
+    public fun delete(id: UUID): Unit = writeLock.withLock {
+        remove(id)
         log?.onRecord(LogRecord.DocumentDeleted(id))
+    }
+
+    /**
+     * Applies a record pulled from the global log, recording nothing: recorded, it would go back to the global log, and
+     * come back again. Idempotent, as a node pulls its own records too: a create skips an existing document, an update a
+     * missing one.
+     */
+    internal fun applyPulled(record: LogRecord): Unit = writeLock.withLock {
+        when (record) {
+            is LogRecord.DocumentCreated -> {
+                val writeEntries = indices.prepare(record.document, null)(record.id)
+                if (store.create(record.document, record.id)) writeEntries()
+            }
+            is LogRecord.DocumentUpdated -> if (store.exists(record.id)) replace(record.id, record.document)
+            is LogRecord.DocumentDeleted -> remove(record.id)
+            is LogRecord.DocumentCreated2 -> throw IllegalStateException("A record only an outgoing buffer holds: $record")
+        }
+    }
+
+    /**
+     * @throws IllegalArgumentException if there's no document [id].
+     */
+    private fun replace(id: UUID, document: Any) {
+        if (indices.isEmpty()) return store.update(id, document)
+        val writeEntries = indices.prepare(document, store.get(id, Any::class))(id)
+        store.update(id, document)
+        writeEntries()
+    }
+
+    private fun remove(id: UUID) {
+        if (indices.isEmpty()) return store.delete(id)
+        val old = store.find(id, Any::class) ?: return
+        val writeEntries = indices.prepare(null, old)(id)
+        store.delete(id)
+        writeEntries()
     }
 
     private fun typeOf(document: Any): DocType = store.typeToClassResolver.toType(document.javaClass.kotlin)
@@ -116,7 +172,7 @@ public class UMN private constructor(
      * @throws IllegalStateException if [open] wasn't given [def].
      */
     public fun <K : Comparable<K>, D : Any, V : Any> index(def: IndexDef<K, D, V>): IndexImpl<K, D, V> =
-        indexing.getIndex(def)
+        indices.getIndex(def)
 
     /**
      * Starts and stops the sync, and tells how far it got.
@@ -204,8 +260,7 @@ public class UMN private constructor(
          */
         public fun open(file: File, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                         options: Options.() -> Unit = {}): UMN {
-            val opts = Options().apply(options)
-            return build(MvstoreUMN.open(file, serializer, typeToClassResolver), serializer, opts)
+            return open(MvstoreUMN.open(file, serializer, typeToClassResolver), options)
         }
 
         /**
@@ -215,8 +270,7 @@ public class UMN private constructor(
          */
         public fun inMemory(serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                             options: Options.() -> Unit = {}): UMN {
-            val opts = Options().apply(options)
-            return build(MvstoreUMN.inMemory(serializer, typeToClassResolver), serializer, opts)
+            return open(MvstoreUMN.inMemory(serializer, typeToClassResolver), options)
         }
 
         /**
@@ -230,14 +284,15 @@ public class UMN private constructor(
          */
         public fun open(store: MVStore, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                         options: Options.() -> Unit = {}): UMN {
-            val opts = Options().apply(options)
-            return build(MvstoreUMN(store, serializer, typeToClassResolver), serializer, opts)
+            return open(MvstoreUMN(store, serializer, typeToClassResolver), options)
         }
 
-        private fun build(store: MvstoreUMN, serializer: DocumentSerializer, options: Options): UMN = try {
-            val indexing = IndexingUMN(store, options.indices)
-            val syncer = options.clientProvider?.let { Syncer(indexing, serializer, it, options.forceRestartSync, options.backoff) }
-            UMN(store, indexing, syncer)
+        /**
+         * Opens a node over [store], which it closes if this throws.
+         */
+        internal fun open(store: MvstoreUMN, options: Options.() -> Unit = {}): UMN = try {
+            val opts = Options().apply(options)
+            UMN(store, Indices(store, opts.indices), opts)
         } catch (t: Throwable) {
             // else the file stays locked until the JVM exits
             runCatching { store.close() }.exceptionOrNull()?.let { t.addSuppressed(it) }

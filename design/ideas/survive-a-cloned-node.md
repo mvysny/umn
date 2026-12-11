@@ -36,7 +36,7 @@ A node is `ROOT2` (the documents), `__CURRENT_LOG_PTR` (how far it pulled) and
   update replayed after a newer one.
   - `DocumentCreated` after a `DocumentDeleted` of the same ID: resurrection.
   - `DocumentUpdated` after a newer `DocumentUpdated`: the newer edit is reverted. (After a
-    delete it's skipped: `applyTo` updates only `if (umn.exists(id))`.)
+    delete it's skipped: `UMN.applyPulled()` updates only an existing document.)
   - `DocumentDeleted` repeated: harmless.
 
 **It doesn't take a clone.** The pusher re-sends every unACKed record on reconnect

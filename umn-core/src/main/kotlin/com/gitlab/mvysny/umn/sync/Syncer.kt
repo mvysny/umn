@@ -81,8 +81,8 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
 }
 
 /**
- * Polls given [globalLogClient] for new records and stores them into the [umn], below the [UMN] facade: a record applied
- * through the facade would be recorded, and sent back to the global log.
+ * Polls given [globalLogClient] for new records and hands each to [apply], which writes it into the [store] without recording
+ * it: a record recorded would go back to the global log.
  *
  * Note: items already applied in this UMN will too be published via [GlobalLogPusher],
  * pulled via this class and applied back to the UMN. This is fine since
@@ -106,9 +106,8 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
  * @param globalLogClient not closed by this class
  * @param onPulled hears [currentPtr] after each record applied, on the client's thread.
  */
-private class GlobalLogPuller(val umn: IndexingUMN, private val globalLogClient: GlobalLogClient,
-                              val documentSerializer: DocumentSerializer,
-                              val typeToClassResolver: TypeToClassResolver,
+private class GlobalLogPuller(private val store: MvstoreUMN, private val apply: (LogRecord) -> Unit,
+                              private val globalLogClient: GlobalLogClient,
                               private val currentLogPointer: UtilityMap<Boolean, Long>,
                               private val onPulled: (pointer: Long) -> Unit) : Closeable {
     private var closed: Boolean = false
@@ -128,8 +127,7 @@ private class GlobalLogPuller(val umn: IndexingUMN, private val globalLogClient:
                 if (!closed && failure == null) {
                     try {
                         if (serializedItem != null) {
-                            val item = LogRecord.fromByteArray(serializedItem, documentSerializer, typeToClassResolver)!!
-                            item.applyTo(umn)
+                            apply(LogRecord.fromByteArray(serializedItem, store.serializer, store.typeToClassResolver)!!)
                         }
                         currentPtr++
                         onPulled(currentPtr)
@@ -154,7 +152,7 @@ private class GlobalLogPuller(val umn: IndexingUMN, private val globalLogClient:
     }
 
     private fun save() {
-        umn.store.commit()
+        store.commit()
         currentLogPointer.put(false, currentPtr)
         savedPtr = currentPtr
         savedAtNanos = System.nanoTime()
@@ -193,14 +191,15 @@ private const val POINTER_SAVE_INTERVAL_NANOS = 1_000_000_000L
  * and they will send same changes multiple times to other nodes!
  * @property clientProvider provides clients. Always called on the syncer's own background thread (which is *not* the UI thread),
  * as are the methods on [GlobalLogClient].
+ * @param applyPulled writes a pulled record without recording it, as [UMN.applyPulled] does.
  * @param forceRestartSync DANGEROUS: completely destroys the sync log, rebuilds it with the current DB content and pushes it
  * to the server. Re-pulls all events from the server.
  * May result in duplicated records and data overwrite.
  * Always pass `false` here unless you know what you're doing!
  * @param backoff shortened by tests only.
  */
-public class Syncer internal constructor(private val indexing: IndexingUMN,
-                                  serializer: DocumentSerializer,
+public class Syncer internal constructor(private val store: MvstoreUMN,
+                                  private val applyPulled: (LogRecord) -> Unit,
                                   private val clientProvider: ()->GlobalLogClient,
                                   forceRestartSync: Boolean,
                                   private val backoff: Backoff = Backoff()) : Closeable {
@@ -209,12 +208,12 @@ public class Syncer internal constructor(private val indexing: IndexingUMN,
      * rewrites only an open map's pages, so on a node whose sync never starts, the map's page would pin its chunk in the
      * file, and keep the background writer rewriting around it (`R_mvstore_unopened_map_pins`).
      */
-    private val logPointer: UtilityMap<Boolean, Long> = indexing.store.openUtilityMap("CURRENT_LOG_PTR")
+    private val logPointer: UtilityMap<Boolean, Long> = store.openUtilityMap("CURRENT_LOG_PTR")
 
     /**
      * buffer which stores outgoing changes until they are correctly transmitted over [GlobalLogClient] (produced by [clientProvider]).
      */
-    internal val mutationLog = MutationLog(indexing.store, "OUTGOING_BUFFER", serializer, forceRestartSync) {
+    internal val mutationLog = MutationLog(store, "OUTGOING_BUFFER", store.serializer, forceRestartSync) {
         // a refilled buffer is for a new server, whose log starts at 0: `D_refill_rewinds`
         logPointer.put(false, null)
     }
@@ -386,7 +385,7 @@ public class Syncer internal constructor(private val indexing: IndexingUMN,
                     client.closeQuietly()
                     return
                 }
-                puller = GlobalLogPuller(indexing, client, mutationLog.serializer, indexing.store.typeToClassResolver, logPointer) {
+                puller = GlobalLogPuller(store, applyPulled, client, logPointer) {
                     pulledRecords = it
                 }
                 pusher = GlobalLogPusher(client, mutationLog.fifolog)

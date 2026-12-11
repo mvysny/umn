@@ -31,7 +31,7 @@ moved to the files above first.
 
 ## Invariants
 
-- **A local change goes through `UMN`, a pulled record through `IndexingUMN`.** Below `IndexingUMN` the indices go stale; a local change below `UMN` is never sent; a pulled record through `UMN` is logged again and echoes through the global log forever.
+- **A local change goes through `UMN`'s writes, a pulled record through `UMN.applyPulled()`.** A write to the store below them leaves the indices stale and, if local, is never sent; a pulled record through the writes is recorded again and echoes through the global log forever.
 - **Applying a `LogRecord` is idempotent.** The pusher re-sends unACKed records and every node replays its own records back.
 - **Utility maps are node-local, never synced.** Indices, the mutation log and the log pointer live there; each node rebuilds its own.
 - **A `GlobalLogClient` announces records in global-log order, append-only.** Nodes replaying a different order diverge.

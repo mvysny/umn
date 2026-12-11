@@ -9,7 +9,7 @@ import java.util.*
  * then its position, and list one category in order with [For.prefix].
  *
  * ```
- * val idxItems = IndexingUMN.IndexDef.simple<CompositeKey, Item>("items",
+ * val idxItems = IndexDef.simple<CompositeKey, Item>("items",
  *     { item -> setOf(CompositeKey.of(item.categoryId, item.ordinal)) }, Item::class)
  *
  * umn.getIndex(idxItems).findAllDocs(For.prefix(CompositeKey.of(categoryId)))   // ordered by ordinal

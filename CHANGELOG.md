@@ -11,6 +11,9 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
   that threw left the document written and the indices before it updated, and a sync record
   stalled on it, applying once the app was fixed, left that index stale for good.
   `create(document)`, whose ID comes from the write, takes the document back out.
+- Threads changing one document at once with sync record it in the order they store it. 0.19 and
+  earlier could record the earlier change last: every node, this one included as it pulls its own
+  changes back, then kept the earlier document.
 - UMN clears every index no longer passed, also one a store 0.17 or older last opened.
   0.18 and 0.19 cleared only an index they had built: an index renamed at a store's first open on
   0.18 or later kept its old entries in the file for good, never read. The next open clears them.

@@ -47,34 +47,35 @@ mutation, sync included, and in the same MVStore commit.
 - **Exact AND only.** No prefix match ("san" → "santa", search-as-you-type), no OR, and results
   were ordered by importance and then UUID, i.e. arbitrarily within one importance.
 - **No reindex.** Wrapping a store that already has documents indexed none of them.
-  `IndexingUMN` shares the limit (`D_three_op_log`), but for full-text it is the common case:
+  `Indices` shares the limit (`D_three_op_log`), but for full-text it is the common case:
   search gets added to an app whose users already have data. It is also what makes the on-disk
   layout hard to change later. Without a rebuild, any layout change leaves every existing index
   stale.
-- **No locking.** `IndexingUMN` serializes document and index updates under a lock; the
-  experiment didn't.
+- **No locking.** `UMN` runs each write, the document and its index entries, under one lock;
+  the experiment didn't.
 - **English analyzer.** Porter stemmer, English stop words, `BreakIterator.getWordInstance()`.
   How it handles Japanese, Aedict's other language, was never checked.
 - **The join stepped one key at a time.** A `@todo` asked for a cursor seek; `MVMap.ceilingKey`
   could leap instead.
 
-## How it relates to `IndexingUMN`
+## How it relates to `Indices`
 
 `IndexDef.keyGetter` already returns a `Set<K>`, so a token index is one `IndexDef` away. But
-`IndexingUMN` stores `key → Array<UUID>` and rewrites the whole array on each insert, so a token in
+`Indices` stores `key → Array<UUID>` and rewrites the whole array on each insert, so a token in
 thousands of documents costs a full array copy per write. Its KDoc already says so: "If the index
 is expected to have high number of collisions, use TODO." The experiment's
 one-entry-per-posting layout is that TODO.
 
-So one direction: a high-collision index kind in `IndexingUMN` with the posting layout, and
+So one direction: a high-collision index kind in `Indices` with the posting layout, and
 full-text as an `IndexDef` plus a join query. One wrapper, one lock, one reindex story, and the
 same fix also helps any other many-documents-per-key index. The other direction is a standalone
 wrapper again, fixed as listed above.
 
 Since `D_one_facade` no app stacks a wrapper: either way it's a layer `UMN.open()` builds, below
 the sync like the indices, as pulled records apply below the sync. A standalone one is a second
-kind of derived state, and then it and `IndexingUMN` each need "prepare the entries for (id, new,
-old)" and "build on open": a narrow internal hook, not a document store's interface.
+kind of derived state, and then it and `Indices` each need "prepare the entries for (id, new,
+old)", which `Indices.prepare()` is, and "build on open": a narrow internal hook, not a document
+store's interface.
 
 ## Scope as first sketched (issue #7, 2019)
 
@@ -92,8 +93,8 @@ old)" and "build on open": a narrow internal hook, not a document store's interf
 - `Q_fulltext_use_case`: what uses it first? If it is Aedict's notepad, which text is searched:
   an `EntryRef`'s embedded entry (Japanese, plus English glosses) or a `TagDoc`'s free text? The
   answer decides the analyzer, whether prefix match is needed, and whether ranking matters.
-- `Q_fulltext_shape`: a posting-layout index kind in `IndexingUMN`, or a layer of its own?
+- `Q_fulltext_shape`: a posting-layout index kind in `Indices`, or a layer of its own?
 - `Q_fulltext_bench`: measure absolute times this time. The city list is gone, so pick a dataset
   that can be committed or downloaded again, ideally Aedict-shaped.
-- `Q_reindex`: rebuilding a node-local index from the documents, for `IndexingUMN` and full-text
+- `Q_reindex`: rebuilding a node-local index from the documents, for `Indices` and full-text
   alike. It is the prerequisite either way.

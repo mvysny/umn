@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.CyclicBarrier
+import kotlin.concurrent.thread
 import kotlin.test.assertFailsWith
 import kotlin.test.expect
 
@@ -65,6 +67,15 @@ class UMNTest {
             umn.delete(id)
             expect(listOf(LogRecord.DocumentCreated("kvak", stringType, id), LogRecord.DocumentDeleted(id))) { recorded() }
             expect(listOf()) { recorded() }
+        }
+        @Test fun `threads changing one document record it in the order they store it`() {
+            val id = umn.create("kvak")
+            val start = CyclicBarrier(2)
+            repeat(1000) { round ->
+                (0..1).map { t -> thread { start.await(); umn.update(id, "$round-$t") } }.forEach { it.join() }
+                val last = recorded().last() as LogRecord.DocumentUpdated
+                expect(umn.get(id, String::class), "round $round") { last.document }
+            }
         }
     }
 

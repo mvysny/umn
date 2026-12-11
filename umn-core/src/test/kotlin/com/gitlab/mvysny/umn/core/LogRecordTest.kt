@@ -7,7 +7,8 @@ import kotlin.test.expect
 
 class LogRecordTest {
     private val stringType = AutoTypeResolver.toType(String::class)
-    private val umn = IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), setOf())
+    private val store = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+    private val umn = UMN.open(store)
     private fun LogRecord.roundTrip(): LogRecord? =
         LogRecord.fromByteArray(toByteArray(JavaDocumentSerializer), JavaDocumentSerializer, AutoTypeResolver)
 
@@ -22,9 +23,9 @@ class LogRecordTest {
 
     @Test fun `DocumentCreated2 deserializes as DocumentCreated`() {
         val id = umn.create("kvak")
-        val record = LogRecord.DocumentCreated2(umn.store.findSerialized(id)!!, id)
+        val record = LogRecord.DocumentCreated2(store.findSerialized(id)!!, id)
         expect(LogRecord.DocumentCreated("kvak", stringType, id)) { record.roundTrip() }
-        assertFailsWith<IllegalStateException> { record.applyTo(umn) }
+        assertFailsWith<IllegalStateException> { umn.applyPulled(record) }
     }
 
     @Test fun `unknown record type fails to deserialize`() {
@@ -34,14 +35,14 @@ class LogRecordTest {
 
     @Test fun `applying records`() {
         val id = UUID.randomUUID()
-        LogRecord.DocumentCreated("kvak", stringType, id).applyTo(umn)
-        expect("kvak") { umn.store.get(id, String::class) }
-        LogRecord.DocumentUpdated("foo", stringType, id).applyTo(umn)
-        expect("foo") { umn.store.get(id, String::class) }
-        LogRecord.DocumentDeleted(id).applyTo(umn)
-        expect(false) { umn.store.exists(id) }
+        umn.applyPulled(LogRecord.DocumentCreated("kvak", stringType, id))
+        expect("kvak") { umn.get(id, String::class) }
+        umn.applyPulled(LogRecord.DocumentUpdated("foo", stringType, id))
+        expect("foo") { umn.get(id, String::class) }
+        umn.applyPulled(LogRecord.DocumentDeleted(id))
+        expect(false) { umn.exists(id) }
         // an update of a deleted document must not resurrect it
-        LogRecord.DocumentUpdated("bar", stringType, id).applyTo(umn)
-        expect(false) { umn.store.exists(id) }
+        umn.applyPulled(LogRecord.DocumentUpdated("bar", stringType, id))
+        expect(false) { umn.exists(id) }
     }
 }

@@ -3,8 +3,6 @@ package com.gitlab.mvysny.umn.core
 import com.gitlab.mvysny.umn.core.IndexDef.Companion.simple
 import org.slf4j.LoggerFactory
 import java.util.*
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.reflect.KClass
 
 /**
@@ -23,7 +21,7 @@ import kotlin.reflect.KClass
  * once built is never rebuilt: to change its [IndexDef.keyGetter] or key type, give it a new name. `D_build_index_on_open`.
  *
  * ### Implementation
- * Takes every write to the [store], updating the indices on the fly; reads go to the store directly.
+ * Writes no document: [UMN] writes each, then the entries [prepare] returned for it.
  *
  * Each key holds an array of the IDs it indexes, rewritten whole on every add or remove, so a write costs as much as the
  * documents sharing its key. Where many would, make the key tell them apart: `CompositeKey.of(categoryId, ordinal)`, queried by
@@ -31,33 +29,25 @@ import kotlin.reflect.KClass
  *
  * Not atomic across a kill: the document and its index entries are separate writes, and a store landing between them may keep
  * either without the other (`R_mvstore_store_per_map`), for good, since a built index is never rebuilt. Replaying the record
- * doesn't heal it: [create] skips an existing document, [update] diffs against the stored one, [delete] returns on a missing
- * one. Writing the entries first would let a replay heal it, but readers would see a key ahead of its document on every
- * write. A change through a [UMN] with sync commits both before it returns, narrowing the gap to a
+ * doesn't heal it ([UMN.applyPulled]): a create skips an existing document, an update diffs against the stored one, a delete
+ * returns on a missing one. Writing the entries first would let a replay heal it, but readers would see a key ahead of its
+ * document on every write. A change through a [UMN] with sync commits both before it returns, narrowing the gap to a
  * kill within that commit.
  *
- * @property store keeps the documents, and in its utility maps the indices.
+ * @param store keeps the documents, and in its utility maps the indices.
  * @param indices pass the same set on every open: an index left out has its entries cleared, and is built anew once passed again.
  */
-internal class IndexingUMN(
-    internal val store: MvstoreUMN,
+internal class Indices(
+    private val store: MvstoreUMN,
     indices: Set<IndexDef<*, *, *>>,
     private val dropUtilityMap: (String) -> Unit, // a parameter so that a test can make it fail
 ) {
     constructor(store: MvstoreUMN, indices: Set<IndexDef<*, *, *>>) : this(store, indices, store::dropUtilityMap)
 
     /**
-     * Prevents multiple threads from updating indices of a particular document at the same time.
-     *
-     * Held over the whole write, not only in [IndexImpl.registerUnregisterIndices]: threads updating one document at once
-     * could otherwise write it in another order than they update its indices. A write with no index to update takes none.
-     */
-    internal val indexUpdaterGlobalLock = ReentrantLock()
-
-    /**
      * Maps index name to the index implementor.
      */
-    private val indexMap: Map<String, IndexImpl<*, *, *>> = indices.associate { it.name to it.toImpl(this) }
+    private val indexMap: Map<String, IndexImpl<*, *, *>> = indices.associate { it.name to it.toImpl(store) }
 
     /**
      * Each index's build state, by name: `true` built; `false` a build begun, maybe cut short by a crash; none never built, as
@@ -66,10 +56,8 @@ internal class IndexingUMN(
     private val indexState: UtilityMap<String, Boolean> = store.openUtilityMap("INDEX_STATE")
 
     init {
-        indexUpdaterGlobalLock.withLock {
-            clearDroppedIndices()
-            build(indexMap.values.filter { indexState.find(it.def.name) != true })
-        }
+        clearDroppedIndices()
+        build(indexMap.values.filter { indexState.find(it.def.name) != true })
     }
 
     /**
@@ -123,62 +111,24 @@ internal class IndexingUMN(
         log.info("Built indices $names over $count documents in ${System.currentTimeMillis() - start} ms")
     }
 
-    fun create(document: Any, id: UUID): Boolean {
-        if (indexMap.isEmpty()) return store.create(document, id)
-        return indexUpdaterGlobalLock.withLock {
-            val indexUpdates = prepareIndexUpdates(document, null)(id)
-            val created = store.create(document, id)
-            if (created) {
-                indexUpdates.forEach { it() }
-            }
-            created
-        }
-    }
-
-    fun create(document: Any): UUID {
-        if (indexMap.isEmpty()) return store.create(document)
-        return indexUpdaterGlobalLock.withLock {
-            val prepared = prepareIndexUpdates(document, null)
-            val id = store.create(document)
-            // the value IDs need the ID the write assigns: one that fails takes the document back out
-            val indexUpdates = try {
-                prepared(id)
-            } catch (t: Throwable) {
-                runCatching { store.delete(id) }.exceptionOrNull()?.let { t.addSuppressed(it) }
-                throw t
-            }
-            indexUpdates.forEach { it() }
-            id
-        }
-    }
+    /**
+     * Whether no index was passed: a write then needs no old document.
+     */
+    fun isEmpty(): Boolean = indexMap.isEmpty()
 
     /**
-     * Runs every index's [IndexDef.keyGetter] now; the returned function runs their [IndexDef.valueIdGetter]s, given the
-     * document ID, and returns the updates writing the index entries. The caller writes the document between the two, so a
-     * getter that throws writes nothing.
+     * Runs every index's [IndexDef.keyGetter] on [newDoc] and [oldDoc] now; the returned function runs their
+     * [IndexDef.valueIdGetter]s, given the document ID, and returns the write moving the document's entries from the old
+     * keys to the new ones. The caller writes the document between the two, so a getter that throws writes nothing. A
+     * create passes no [oldDoc], a delete no [newDoc].
+     *
+     * Run the entry writes one at a time: each rewrites its keys' arrays, and two at once may lose an ID.
      */
-    private fun prepareIndexUpdates(newDoc: Any?, oldDoc: Any?): (UUID) -> List<() -> Unit> {
+    fun prepare(newDoc: Any?, oldDoc: Any?): (id: UUID) -> () -> Unit {
         val prepared = indexMap.values.map { it.prepareUpdate(newDoc, oldDoc) }
-        return { id -> prepared.map { it(id) } }
-    }
-
-    fun delete(id: UUID) {
-        if (indexMap.isEmpty()) return store.delete(id)
-        indexUpdaterGlobalLock.withLock {
-            val document: Any = store.find(id, Any::class) ?: return
-            val indexUpdates = prepareIndexUpdates(null, document)(id)
-            store.delete(id)
-            indexUpdates.forEach { it() }
-        }
-    }
-
-    fun update(id: UUID, document: Any) {
-        if (indexMap.isEmpty()) return store.update(id, document)
-        indexUpdaterGlobalLock.withLock {
-            val oldDoc: Any = store.get(id, Any::class)
-            val indexUpdates = prepareIndexUpdates(document, oldDoc)(id)
-            store.update(id, document)
-            indexUpdates.forEach { it() }
+        return fun(id: UUID): () -> Unit {
+            val writes = prepared.map { it(id) }
+            return { writes.forEach { it() } }
         }
     }
 
@@ -198,7 +148,7 @@ internal class IndexingUMN(
     // @todo implement unique index
 }
 
-private val log = LoggerFactory.getLogger(IndexingUMN::class.java)
+private val log = LoggerFactory.getLogger(Indices::class.java)
 
 private fun indexMapName(indexName: String): String = "INDEX2_$indexName"
 
@@ -254,7 +204,7 @@ public class IndexDef<K : Comparable<K>, D : Any, V : Any>(
     override fun hashCode(): Int = name.hashCode()
     override fun toString(): String = "IndexDef(name='$name')"
 
-    internal fun toImpl(umn: IndexingUMN): IndexImpl<K, D, V> = IndexImpl(umn, this)
+    internal fun toImpl(store: MvstoreUMN): IndexImpl<K, D, V> = IndexImpl(store, this)
 
     public companion object {
         /**
@@ -277,7 +227,7 @@ public class IndexDef<K : Comparable<K>, D : Any, V : Any>(
  * @property V the type of documents referenced by the keys.
  */
 public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
-    private val indexing: IndexingUMN,
+    private val store: MvstoreUMN,
     public val def: IndexDef<K, D, V>,
 ) {
 
@@ -286,7 +236,7 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
      * since that's serialized more effectively; see [ObjectDataType#TYPE_ARRAY] for more info.
      */
     private val keyType = CompositeKeyDataType()
-    private val indexStore: UtilityMap<K, Array<UUID>> = indexing.store.openUtilityMap(indexMapName(def.name), keyType)
+    private val indexStore: UtilityMap<K, Array<UUID>> = store.openUtilityMap(indexMapName(def.name), keyType)
 
     internal fun clear() {
         indexStore.clear()
@@ -327,7 +277,6 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
     }
 
     private fun registerUnregisterIndices(id: UUID, register: Set<K>, unregister: Set<K>) {
-        check(indexing.indexUpdaterGlobalLock.isHeldByCurrentThread) { "lock not held!" }
         val indicesToRegister: Set<K> = register - unregister
         val indicesToUnregister: Set<K> = unregister - register
         indicesToRegister.forEach { index ->
@@ -386,9 +335,9 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
         val result = mutableMapOf<UUID, V>()
         var currentIndex = 0
         getSequenceOfIDs(forKeys).forEach { id ->
-            if (!result.containsKey(id) && indexing.store.exists(id)) {
+            if (!result.containsKey(id) && store.exists(id)) {
                 if (currentIndex in page) {
-                    val doc = indexing.store.find(id, def.valueType)
+                    val doc = store.find(id, def.valueType)
                     if (doc != null) result[id] = doc
                 }
                 currentIndex++
@@ -508,7 +457,7 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
      * @param forKeys only consider documents mapped to these keys.
      */
     public fun getSequenceOfDocs(forKeys: For<K>): Sequence<Pair<UUID, V>> = getSequenceOfIDs(forKeys).mapNotNull { id ->
-        val doc = indexing.store.find(id, def.valueType)
+        val doc = store.find(id, def.valueType)
         if (doc == null) null else id to doc
     }
 
@@ -529,7 +478,7 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
      * Private since the sequence reflects modifications.
      */
     private fun getDescSequenceOfDocs(forKeys: For<K>): Sequence<Pair<UUID, V>> = getDescSequenceOfIDs(forKeys).mapNotNull { id ->
-        val doc = indexing.store.find(id, def.valueType)
+        val doc = store.find(id, def.valueType)
         if (doc == null) null else id to doc
     }
 

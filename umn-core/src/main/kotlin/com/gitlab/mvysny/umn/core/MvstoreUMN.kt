@@ -68,7 +68,7 @@ public object JavaDocumentSerializer : DocumentSerializer {
  *
  * @property store closed when this UMN is closed.
  */
-internal open class MvstoreUMN(private val store: MVStore, private val serializer: DocumentSerializer,
+internal open class MvstoreUMN(private val store: MVStore, val serializer: DocumentSerializer,
                  val typeToClassResolver: TypeToClassResolver) : Closeable {
     /**
      * Puts [document] under [id], unless a document is there already: applies a synced record.
@@ -148,7 +148,7 @@ internal open class MvstoreUMN(private val store: MVStore, private val serialize
      * private val indexState: UtilityMap<String, Boolean> = store.openUtilityMap("INDEX_STATE")
      * ```
      *
-     * Taken names: `INDEX_STATE` and every `INDEX2_…` ([IndexingUMN], which drops an `INDEX2_` map whose index it isn't
+     * Taken names: `INDEX_STATE` and every `INDEX2_…` ([Indices], which drops an `INDEX2_` map whose index it isn't
      * passed), `CURRENT_LOG_PTR`, `OUTGOING_BUFFER` and `OUTGOING_BUFFER-marker` (the sync).
      *
      * A key or value that is a primitive, its wrapper, `String`, `UUID`, `Date`, `BigInteger`, `BigDecimal` or an array of

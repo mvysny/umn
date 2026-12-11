@@ -17,7 +17,7 @@ none of 2.0.202's so far (`R_h2_1_4_200_drop_in`).
 - **Copy:** `ROOT2` entry by entry. The outgoing buffer, its marker and the log pointer exactly;
   they hold `ObjectDataType` primitives. A lost pointer costs a full replay (idempotent, slow); a
   lost buffer loses edits, a re-sent one brings deleted documents back (`survive-a-cloned-node.md`).
-  Index maps: skip, `IndexingUMN` rebuilds them.
+  Index maps: skip, `Indices` rebuilds them.
 - `Q_app_maps`: since 0.20 an app can't open a utility map (`D_store_owns_utility_maps`), so a
   `__` map the migrator doesn't know is an older release's app code's. Skip it, or copy it opaque?
 - **The migration runs in `MvstoreUMN.open()`**, before the store opens (`D_open_through_umn`).

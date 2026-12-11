@@ -65,7 +65,7 @@ Why not PowerSync, the strongest of them (`R_powersync`): maintained, self-hosta
 Kotlin SDK on SQLite, and tables cost little, a document fitting one blob column. But the blob
 travels as hex or base64 text and sits in a JSON row read through a view. A blob hides the
 document from SQL, so every field an index needs becomes a column the server sends too, or a
-table on the device the app keeps up itself, which is {IndexingUMN} again. The server grows from
+table on the device the app keeps up itself, which is {Indices} again. The server grows from
 one proxy-server container to Postgres, the PowerSync Service, its bucket storage and an upload
 API we would write, which also decides conflicts.
 
@@ -258,11 +258,11 @@ copy takes seconds there, and 1.4.200 leaks nothing, so once is enough. Why not 
 rates: they can't tell a leaked page from a live one. The cost: on the first start after the
 upgrade a walk of the trees, 0.1 s on a desktop, or a copy, 0.3–1 s; every later start, a few ms.
 
-## D_build_index_on_open — Why does IndexingUMN build a new index when constructed rather than in the background?
+## D_build_index_on_open — Why does UMN build a new index as it opens rather than in the background?
 
 A new index starts empty, and `update()` of an unchanged document registers no key, so only a walk
-over every document fills it. {IndexingUMN}'s constructor walks once for every index not yet built:
-no other thread holds the instance yet, so no write races the walk and no query sees a half-built
+over every document fills it. {Indices}' constructor walks once for every index not yet built:
+no other thread holds the node yet, so no write races the walk and no query sees a half-built
 index. The cost: the first open after adding an index blocks for the walk, paid once. The state lives in the node-local `INDEX_STATE`: `false` before the
 walk, `true` after, each behind a commit (`R_mvstore_store_per_map`), so a crash redoes the walk.
 An index with no state, as every index of a store 0.17 or older last opened, is built like a new
@@ -285,11 +285,11 @@ entry per map.
 A utility map holds UMN's own state: index entries and their build state, the outgoing buffer, the
 log pointer. On {UMN}, every wrapper forwarded three methods to its delegate, an app could open or
 drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreUMN} owns them,
-through internal methods each wrapper calls on the store it holds. UMN migrates its maps itself, as
-{IndexingUMN} drops the map of an index no longer passed (`D_build_index_on_open`), so an app never
-names one. Why not on the {UMN} facade: the wrappers below it never see it. Why not keep them public for an app's own node-local map: no app
-keeps one, and one can keep it in a store of its own. The cost: {IndexingUMN} and the sync run
-only over a chain ending in an {MvstoreUMN}, which `UMN.open()` builds (`D_one_facade`).
+through internal methods {Indices} and the sync call on the store they hold. UMN migrates its maps itself, as
+{Indices} drops the map of an index no longer passed (`D_build_index_on_open`), so an app never
+names one. Why not on the {UMN} facade: {Indices} and the sync never see it. Why not keep them public for an app's own node-local map: no app
+keeps one, and one can keep it in a store of its own. The cost: {Indices} and the sync run
+only over an {MvstoreUMN}, which `UMN.open()` opens (`D_one_facade`).
 
 ## D_open_through_umn — Why does an app open its store through `UMN.open()` rather than build the `MVStore` itself?
 
@@ -307,15 +307,18 @@ migration included.
 ## D_one_facade — Why does an app open one `UMN` rather than stack the wrappers itself?
 
 An app opens one {UMN}, a class, with what it keeps beside the documents:
-`UMN.open(file, …) { indices(…); sync { … } }`. The wrappers, {MvstoreUMN}, {IndexingUMN} and the
-sync, are internal, and {UMN.open} stacks them in the one order that works, each holding the one
-below it by its own type, so no other order compiles. Why not let the app
-stack them, as through 0.19: the order was a rule nothing checked. Indices over sync compiled, and
+`UMN.open(file, …) { indices(…); sync { … } }`. The store, {Indices} and the sync are internal,
+and the facade runs every write itself, under one lock: the document, its index entries, then its
+record, so threads changing one document record it in the order they store it. A record pulled
+from the global log it applies unrecorded ({UMN.applyPulled}). Why not let the app stack wrappers,
+as through 0.19: the order was a rule nothing checked. Indices over sync compiled, and
 indexed the node's own changes but never the records it pulled, as those apply below them, and a
-built index is never rebuilt (`D_build_index_on_open`). Two {IndexingUMN}s over one store dropped
+built index is never rebuilt (`D_build_index_on_open`). Two `IndexingUMN`s over one store dropped
 each other's maps, and a write to an inner wrapper bypassed the outer ones. Nor could an app add a
 wrapper of its own: the wrappers keep their state in the store's internal maps
-(`D_store_owns_utility_maps`). Why not a fat {UMN} carrying the indices' and the sync's methods
+(`D_store_owns_utility_maps`). Why not record each change in the store's own writes: the puller
+applies its records through them too, which would go back to the global log, and the record's
+commit would land between the document and its index entries. Why not a fat {UMN} carrying the indices' and the sync's methods
 itself: one type mixing three concerns, where the facade hands out an index handle and the
 {Syncer}. Why does {UMN.syncer} throw rather than return null for a node opened without sync: an
 app configures it once, at its open; a `?` only makes each call site choose how to fail, and `?.`

@@ -1,7 +1,7 @@
 package com.gitlab.mvysny.umn.core
 
 /**
- * A read-only list of [size] items that [loadPage] loads [pageSize] at a time; see [IndexingUMN.IndexImpl.keyPagedList].
+ * A read-only list of [size] items that [loadPage] loads [pageSize] at a time; see [IndexImpl.keyPagedList].
  * Keeps the page read last and its two neighbours.
  *
  * @param loadPage loads the items at the given positions; fewer when the source has shrunk since.

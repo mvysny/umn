@@ -358,7 +358,7 @@ class SyncerTest {
                 // between ROOT2 and the log pointer: a store spends milliseconds walking them, in which the puller applies
                 // records and moves the pointer past them (`R_mvstore_store_per_map`)
                 repeat(3000) { node.openUtilityMap<Long, Long>("filler$it") }
-                val syncer = Syncer(IndexingUMN(node, setOf()), JavaDocumentSerializer, { EndlessLogClient() }, false)
+                val syncer = UMN.open(node) { sync { EndlessLogClient() } }.syncer
                 val pointer = node.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
                 syncer.start()
                 expectAsync(true) { (pointer.find(false) ?: 0L) > 0L }
@@ -433,7 +433,7 @@ class SyncerTest {
 
         @Test fun `killed before the syncer starts, the next start pulls the new log from 0`() {
             val store = openStore()
-            val syncer = Syncer(IndexingUMN(MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver), setOf()), JavaDocumentSerializer, { log.newClient() }, true)
+            val syncer = UMN.open(store, JavaDocumentSerializer, AutoTypeResolver) { sync(forceRestartSync = true) { log.newClient() } }.syncer
             store.closeImmediately()
             syncer.close()
             expectTheNewLogPulledWhole()
@@ -442,7 +442,8 @@ class SyncerTest {
         @Test fun `killed mid-repopulation, the next start pulls the new log from 0`() {
             val store = openStore()
             assertFailsWith<KilledException> {
-                Syncer(IndexingUMN(KilledMidWalk(store, after = 50), setOf()), JavaDocumentSerializer, { log.newClient() }, true)
+                // not through UMN.open(), whose failure closes the store, storing what the kill must lose
+                Syncer(KilledMidWalk(store, after = 50), applyPulled = {}, clientProvider = { log.newClient() }, forceRestartSync = true)
             }
             store.closeImmediately()
             expectTheNewLogPulledWhole()

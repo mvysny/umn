@@ -36,7 +36,7 @@ class IndexBuildGrowthTest {
         val before = file.length()
 
         val start = System.currentTimeMillis()
-        IndexingUMN(storage, setOf(byCategory, byWord))
+        Indices(storage, setOf(byCategory, byWord))
         val after = file.length()
         val millis = System.currentTimeMillis() - start
         store.close()
