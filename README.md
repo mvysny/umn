@@ -453,6 +453,45 @@ A record from another node that this node can't apply stops syncing at that reco
 until it applies. Typically an older app version has received a document class added by a newer
 one. Show that `LogRecordNotAppliedException` cause to the user: an app update unblocks the sync.
 
+### Testing Your App's Sync
+
+`InMemoryGlobalLog` holds a global log in memory, as the proxy server holds one user's: the nodes
+opened with its clients sync with each other, with no server, network or password. Open each node
+of a test with a client of one log:
+
+```kotlin
+val log = InMemoryGlobalLog()
+fun node() = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver) {
+    indices(index)
+    sync { log.newClient() }
+}.apply { syncer.start() }
+
+node().use { phone ->
+    node().use { tablet ->
+        val id = phone.create(Person("Martin", "Vysny"))
+        log.awaitSettled(phone, tablet)
+        tablet.index(index).findFirstID(For.Key("Martin"))  // id
+    }
+}
+```
+
+`awaitSettled` returns once each node has pushed every change made on it and pulled the whole log.
+
+A log can start with records written elsewhere, say one user's log copied from a proxy server's
+file, its `<username>__log` map. A node pulls them as a device's first sync does, through your
+serializer, document classes and indices:
+
+```kotlin
+val log = InMemoryGlobalLog(records)  // each a LogRecord's bytes
+UMN.inMemory(serializer, typeToClassResolver) { indices(index); sync { log.newClient() } }.use { umn ->
+    umn.syncer.start()
+    log.awaitSettled(umn)
+}
+```
+
+A record that fails to apply stalls the pull there, as on a device, and `awaitSettled` throws the
+`LogRecordNotAppliedException`, whose `logIndex` names the record.
+
 ### Syncing Limitations
 
 Every node keeps its own outgoing log, and all sync logic runs on the nodes: the proxy server only

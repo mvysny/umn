@@ -22,6 +22,12 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 - `Syncer.pendingChanges` and `Syncer.pulledRecords` tell how far the sync has got: the changes
   made here that the global log hasn't confirmed, and the global log's records applied here. They
   replace reading the `OUTGOING_BUFFER` and `CURRENT_LOG_PTR` maps.
+- `InMemoryGlobalLog.awaitSettled(nodes)` blocks until a test's nodes have pushed their changes and
+  pulled the whole log, throwing the `LogRecordNotAppliedException` of a node that stalls.
+  `InMemoryGlobalLog(records)` starts the log with records written elsewhere, say one user's log
+  copied from a proxy server, which a node then pulls as a device would: it replaces
+  `LogRecord.applyTo()`, internal since this release, for replaying a log. The README's "Testing
+  Your App's Sync" shows both.
 - **Breaking:** an app opens one `UMN`, now a class, with the indices and the sync it keeps:
   `UMN.open(file, serializer, typeToClassResolver) { indices(…); sync { … } }`, or `UMN.inMemory(…)`.
   The wrappers an app stacked, `MvstoreUMN`, `IndexingUMN`, `SyncingUMN` and `AnnouncingUMN`, are

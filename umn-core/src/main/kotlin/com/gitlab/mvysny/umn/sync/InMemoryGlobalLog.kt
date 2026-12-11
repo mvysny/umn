@@ -1,12 +1,13 @@
 package com.gitlab.mvysny.umn.sync
 
+import com.gitlab.mvysny.umn.core.UMN
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Use [InMemoryGlobalLog.newClient] to construct new clients.
+ * A client of an [InMemoryGlobalLog]; [InMemoryGlobalLog.newClient] makes one.
  *
- * Should be thread-safe :-D
+ * Thread-safe.
  */
 public class InMemoryGlobalLogClient internal constructor(public val owner: InMemoryGlobalLog) : GlobalLogClient {
     override val isStarted: Boolean
@@ -63,16 +64,70 @@ public class InMemoryGlobalLogClient internal constructor(public val owner: InMe
 }
 
 /**
- * Should be thread-safe :-D Check [log] for all messages sent by any of clients produced by [newClient].
+ * A global log held in memory, as a proxy server holds one user's, for tests: the nodes syncing through clients of one
+ * log sync with each other, with no server, network or password.
+ *
+ * ```
+ * val log = InMemoryGlobalLog()
+ * fun node() = UMN.inMemory(serializer, typeToClassResolver) { sync { log.newClient() } }.apply { syncer.start() }
+ * ```
+ *
+ * The README's "Testing Your App's Sync" has the whole test, and replays a recorded log.
+ *
+ * Thread-safe.
+ * @param records the log's first records, each a [com.gitlab.mvysny.umn.core.LogRecord.toByteArray]: say a user's log
+ * copied from a proxy server's file, which a node then pulls as a device would.
  */
-public class InMemoryGlobalLog() {
+public class InMemoryGlobalLog(records: Iterable<ByteArray> = listOf()) {
     private val clients = CopyOnWriteArrayList<InMemoryGlobalLogClient>()
     /**
-     * Any message sent by any client produced by [newClient] is stored here.
+     * Every record, in the order the log took them.
      */
-    internal val log = CopyOnWriteArrayList<ByteArray>()
+    internal val log = CopyOnWriteArrayList<ByteArray>(records.toList())
+
+    /**
+     * How many records the log holds: a node has pulled them all once its [Syncer.pulledRecords] reaches this.
+     */
+    public val size: Long
+        get() = log.size.toLong()
 
     public fun newClient() : GlobalLogClient = InMemoryGlobalLogClient(this)
+
+    /**
+     * Blocks until [nodes] are in step with this log: each has pushed every change made on it, and pulled every record
+     * the log holds. Call it once the test's changes are made:
+     *
+     * ```
+     * val id = phone.create(Person("Martin", "Vysny"))
+     * log.awaitSettled(phone, tablet)
+     * tablet.index(index).findFirstID(For.Key("Martin"))  // id
+     * ```
+     *
+     * @param nodes each syncing through a client of this log, its syncer started.
+     * @param timeoutMillis how long nothing may move: no record pushed or pulled by any of [nodes].
+     * @throws LogRecordNotAppliedException as soon as a node stalls on a record it can't apply, naming the record.
+     * @throws IllegalStateException if nothing moves for [timeoutMillis], say as a node's syncer isn't started.
+     */
+    public fun awaitSettled(vararg nodes: UMN, timeoutMillis: Long = 10_000) {
+        var progress = listOf<Long>()
+        var deadline = 0L
+        while (true) {
+            for (node in nodes) {
+                val status = node.syncer.status
+                if (status is SyncerStatus.Offline && status.cause is LogRecordNotAppliedException) throw status.cause
+            }
+            if (nodes.all { it.syncer.pendingChanges == 0L && it.syncer.pulledRecords == size }) return
+            val now = nodes.flatMap { listOf(it.syncer.pendingChanges, it.syncer.pulledRecords) }
+            if (now != progress) {
+                progress = now
+                deadline = System.nanoTime() + timeoutMillis * 1_000_000
+            }
+            check(System.nanoTime() < deadline) {
+                "No sync progress in $timeoutMillis ms; the nodes' syncers: ${nodes.map { it.syncer.status }}"
+            }
+            Thread.sleep(10)
+        }
+    }
 
     /**
      * Replays the log from [retrieveLogFrom] to the [client], then announces new records to it.
