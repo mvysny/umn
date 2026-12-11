@@ -44,12 +44,17 @@ public class MVStoreGlobalLogClient internal constructor(public val owner: MVSto
      * in the ID sequence, otherwise the client will not update its sync pointer properly and will seek to earlier item next
      * time the client connects.
      */
-    internal lateinit var log: MVMap<Long, ByteArray>
+    private lateinit var log: MVMap<Long, ByteArray>
 
     /**
      * The [log]'s committed end, shared by the user's clients: [onNewItems] sends no record at or past it.
      */
-    internal lateinit var committedEnd: AtomicLong
+    private lateinit var committedEnd: AtomicLong
+
+    internal fun attach(log: MVMap<Long, ByteArray>, committedEnd: AtomicLong) {
+        this.log = log
+        this.committedEnd = committedEnd
+    }
 
     private fun checkNotClosed() {
         check(!closed.get()) { "Already closed" }
@@ -197,9 +202,10 @@ public class MVStoreGlobalLog(public val db: MVStore) : Closeable {
     internal fun startClient(client: MVStoreGlobalLogClient) {
         if (users[client.username] == null) throw InvalidUsernamePasswordException("No such user: ${client.username}")
         // open the log before registering: a record added by another client notifies this one right away
-        client.log = getLogMap(client.username)
+        val logMap = getLogMap(client.username)
         // the user's first client: none has appended yet, so the whole log counts as committed
-        client.committedEnd = committedEnds.computeIfAbsent(client.username) { AtomicLong((client.log.lastKey() ?: -1L) + 1) }
+        val committedEnd = committedEnds.computeIfAbsent(client.username) { AtomicLong((logMap.lastKey() ?: -1L) + 1) }
+        client.attach(logMap, committedEnd)
         val clientsForUsername = startedClients.getOrPut(client.username) { LinkedBlockingQueue() }
         clientsForUsername.add(client)
     }
