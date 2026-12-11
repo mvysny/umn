@@ -116,7 +116,7 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
     override fun exists(id: UUID): Boolean = map.containsKey(id)
 
     override fun update(id: UUID, document: Any) {
-        map.updateIfPresent(id) { _, _ -> serialize(document) } ?: throw IllegalArgumentException("Document with $id does not exist" )
+        map.computeIfPresent(id) { _, _ -> serialize(document) } ?: throw IllegalArgumentException("Document with $id does not exist" )
     }
 
     override fun delete(id: UUID) {

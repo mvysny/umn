@@ -66,20 +66,19 @@ travels as hex or base64 text and sits in a JSON row read through a view. A blob
 document from SQL, so every field an index needs becomes a column the server sends too, or a
 table on the device the app keeps up itself, which is {IndexingUMN} again. The server grows from
 one proxy-server container to Postgres, the PowerSync Service, its bucket storage and an upload
-API we would write, which also decides conflicts. And its floor, API 24, breaks **Runs on
-Android, minSdk 22**.
+API we would write, which also decides conflicts.
 
 Why not Couchbase Lite: the closest in features, documents with indexes and full-text search,
 and 2.0 may well have fixed what Aedict hit, though nobody has measured it. But its indexes read
 JSON properties, so a document becomes JSON or goes unindexed; the server is Sync Gateway plus a
 Couchbase Server; the free edition lacks Sync Gateway's cache tuning and, by its 3.3 docs, delta
-sync; and 3.4 needs API 24. Measuring it means a heavy user's log loaded as documents, and a
-fresh install's first pull timed against UMN's.
+sync. Measuring it means a heavy user's log loaded as documents, and a fresh install's first pull
+timed against UMN's.
 
 Why not ObjectBox Sync (`R_objectbox`): the closest in spirit, a fast object store on API 21, but
 its sync is closed source and priced by quote, and it has no full-text index. Why not Firestore
 (`R_firestore_offline`): Google's servers only, a cache on the device rather than a database, no
-full-text search, API 23. Why not Ditto (`R_ditto`): commercial, API 24, and its peer-to-peer mesh
+full-text search. Why not Ditto (`R_ditto`): commercial, and its peer-to-peer mesh
 solves a problem Aedict doesn't have. Why not Nitrite under our own sync (`R_nitrite`): it swaps
 the store, which works, and leaves us the sync, the hard part. Why not a CRDT library such as
 Automerge: it merges documents; the store, the indices and the server would still be ours.

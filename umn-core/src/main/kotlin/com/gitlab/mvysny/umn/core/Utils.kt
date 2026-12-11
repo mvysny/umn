@@ -1,12 +1,10 @@
 package com.gitlab.mvysny.umn.core
 
-import org.h2.mvstore.MVMap
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.DataOutputStream
 import java.lang.ref.SoftReference
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.properties.ReadOnlyProperty
 import kotlin.reflect.KClass
 import kotlin.reflect.KProperty
@@ -56,62 +54,6 @@ public fun <T: Closeable> T.tryInit(block: ()->Unit): T {
 public fun serializeData(block: DataOutputStream.()->Unit): ByteArray =
     ByteArrayOutputStream().apply { DataOutputStream(this).block() } .toByteArray()
 
-
-/**
- * Thread-safe. Updates the old value with a new one, but only when the old value is present.
- *
- * The default implementation may retry these steps when multiple threads
- * attempt updates including potentially calling the remapping function
- * multiple times.
- * @param remappingFunction may be called multiple times if multiple threads barge into this method.
- */
-internal fun <K, V> MVMap<K, V>.updateIfPresent(key:K, remappingFunction: (K, V)->V): V? = synchronized(this) {
-    // we can't use ConcurrentMap.computeIfPresent() since that's Java 8/Android 24 and higher :(
-
-    // use synchronized() - the remappingFunction may potentially be slow (since it serializes documents), so
-    // it's generally better to obtain a lock (since that's way faster on Android's lowend CPU hardware)
-    var oldValue = get(key)
-    while (oldValue != null) {
-        val newValue = remappingFunction(key, oldValue)
-        if (newValue != null) {
-            if (replace(key, oldValue, newValue)) {
-                return newValue
-            }
-        } else if (remove(key, oldValue)) {
-            return null;
-        }
-        oldValue = get(key)
-    }
-    return null
-}
-
-/**
- * Thread-safe. Updates the old value with a new one, but only when the old value is present.
- *
- * The default implementation may retry these steps when multiple threads
- * attempt updates including potentially calling the remapping function
- * multiple times.
- * @param remappingFunction may be called multiple times if multiple threads barge into this method.
- */
-internal fun <K, V> ConcurrentHashMap<K, V>.updateIfPresent(key:K, remappingFunction: (K, V)->V): V? = synchronized(this) {
-    // we can't use ConcurrentHashMap.computeIfPresent() since that's Java 8/Android 24 and higher :(
-
-    // use synchronized() - the remappingFunction may potentially be slow (since it serializes documents), so
-    // it's generally better to obtain a lock (since that's way faster on Android's lowend CPU hardware)
-    var oldValue = get(key)
-    while (oldValue != null) {
-        val newValue = remappingFunction(key, oldValue)
-        if (newValue != null) {
-            if (replace(key, oldValue, newValue)) {
-                return newValue
-            }
-        } else if (remove(key, oldValue)) {
-            return null;
-        }
-        oldValue = get(key)
-    }
-    return null
-}
 
 /**
  * Dynamically assigns type to a class. Not persistent - the numbering may change as the JVM restarts.

@@ -25,7 +25,7 @@ none of 2.0.202's so far (`R_h2_1_4_200_drop_in`).
   interface in 2.x, and `CompositeKey` reproduces 1.4's `Object[]` order. Take H2's types out of
   the public API while at it?
 - **The proxy server** migrates at startup, beside `StartupCompaction`.
-- **minSdk 22:** the API level 2.x needs is unchecked; 1.4.200 runs on 22 (`R_h2_1_4_200_drop_in`).
+- **minSdk 24:** the API level 2.x needs is unchecked.
 - **The pitch's 10-100×:** measure again on 2.x.
 
 ## On graduation

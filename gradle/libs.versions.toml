@@ -12,7 +12,7 @@ gson = "com.google.code.gson:gson:2.14.0"
 # umn-kotlinx-test only, for the README's DocumentSerializer example
 kotlinx-serialization-protobuf = "org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.12.0"
 
-# okhttp 4.x needs Android API 21, under minSdk 22: https://square.github.io/okhttp/#requirements
+# okhttp 4.x needs Android API 21, under minSdk 24: https://square.github.io/okhttp/#requirements
 # Never 5.x: it is a Kotlin Multiplatform root over okhttp-jvm and okhttp-android, so a Maven user
 # of umn-proxy-client (`api`) gets no classes, and Android runs another build than the tests do.
 okhttp = "com.squareup.okhttp3:okhttp:4.12.0"
@@ -22,7 +22,7 @@ javalin = "io.javalin:javalin:7.2.3"
 jetty-bom = "org.eclipse.jetty:jetty-bom:12.1.14"
 jetty-ee10-bom = "org.eclipse.jetty.ee10:jetty-ee10-bom:12.1.14"
 
-# 1.4.200 runs on Android API 22, minSdk: R_h2_1_4_200_drop_in. 1.4.200 is the last 1.4.x, and 2.x writes another
+# 1.4.200 runs on Android API 22, under minSdk 24: R_h2_1_4_200_drop_in. 1.4.200 is the last 1.4.x, and 2.x writes another
 # file format that 1.4 can't read, so leaving 1.4.x takes a migrator: R_h2_reads_one_format
 h2-mvstore = "com.h2database:h2-mvstore:1.4.200"
 

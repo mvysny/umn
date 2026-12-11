@@ -98,19 +98,19 @@ The syncing part is beta-quality and battle-tested in the Aedict Japanese Dictio
 
 ### Android Compatibility
 
-UMN runs on Android 5.1 (API 22) or higher: set `minSdk = 22` or higher in your app.
+UMN runs on Android 7.0 (API 24) or higher: set `minSdk = 24` or higher in your app.
 UMN is compiled to Java 17 bytecode, which Android Gradle Plugin 8 or newer desugars for older Android APIs.
 
 ## Compared to other sync databases
 
 UMN keeps your documents as binary blobs, syncs them through one small self-hosted server, and runs
-on Android 5.1. Its sync protocol has stayed the same since 0.15, so every release syncs with every
+on Android 7.0. Its sync protocol has stayed the same since 0.15, so every release syncs with every
 other. It has no query language, no transactions and no full-text search: an index looks documents
 up by key, key set, range or prefix. The off-the-shelf alternatives, as of November 2026:
 
 | | On the device | Queries | Full-text search | Sync server | Licence | Android |
 |---|---|---|---|---|---|---|
-| **UMN** | H2 MVStore: a map of UUID → binary blob | index lookups | no | UMN Proxy Server: one container, the log in MVStore | Apache 2.0, self-hosted | 5.1 (API 22) |
+| **UMN** | H2 MVStore: a map of UUID → binary blob | index lookups | no | UMN Proxy Server: one container, the log in MVStore | Apache 2.0, self-hosted | 7.0 (API 24) |
 | [PowerSync](https://www.powersync.com/) | SQLite; rows kept as JSON, binary values synced as hex or base64 text | SQL | SQLite FTS5 | PowerSync Service and its bucket storage, your Postgres (or MongoDB, MySQL, SQL Server), and an upload API you write | SDK Apache 2.0, service FSL; self-hosted or their cloud | 7.0 (API 24) |
 | [Couchbase Lite](https://docs.couchbase.com/couchbase-lite/current/) | JSON documents | SQL++ | yes | Sync Gateway and Couchbase Server, or their Capella cloud | BSL 1.1; free Community Edition, self-hosted | 7.0 (API 24) |
 | [ObjectBox](https://objectbox.io/) | objects of your entity classes | query builder | none documented | ObjectBox Sync Server | database free, Sync commercial | 5.0 (API 21) |
