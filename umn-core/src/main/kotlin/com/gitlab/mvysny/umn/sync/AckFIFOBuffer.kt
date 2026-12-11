@@ -9,7 +9,7 @@ import kotlin.concurrent.withLock
  *
  * Thread-safe, but multiple buffers can not operate over one map at the same time.
  */
-public class AckFIFOBuffer<T: Any>(private val log: UtilityMap<Long, T>) {
+internal class AckFIFOBuffer<T: Any>(private val log: UtilityMap<Long, T>) {
     private var idToAddTo: Long = -1
     private var idOfItemToPoll: Long = -1
     private var idOfItemToAck: Long = -1

@@ -14,9 +14,9 @@ abstract class AckFifoBufferTestBattery {
     /**
      * Returns a new empty storage.
      */
-    abstract fun newStorage(): UMN
+    internal abstract fun newStorage(): UMNLayer
 
-    private lateinit var umn: UMN
+    private lateinit var umn: UMNLayer
     private lateinit var buf: AckFIFOBuffer<String>
     @BeforeEach fun createBuffer() {
         umn = newStorage()
@@ -150,10 +150,10 @@ abstract class AckFifoBufferTestBattery {
 
 class AckFIFOBufferTest {
     @Nested inner class InMemoryTests : AckFifoBufferTestBattery() {
-        override fun newStorage(): UMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+        override fun newStorage(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
     }
 
     @Nested inner class MvstoreTests : AckFifoBufferTestBattery() {
-        override fun newStorage(): UMN = createMvstoreUMN()
+        override fun newStorage(): UMNLayer = createMvstoreUMN()
     }
 }

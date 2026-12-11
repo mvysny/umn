@@ -64,18 +64,4 @@ class UtilsTest {
     @Test fun `AutoTypeResolver fails on an unregistered type`() {
         assertFailsWith<IllegalArgumentException> { AutoTypeResolver.toClass(Short.MAX_VALUE) }
     }
-
-    @Nested inner class Facet {
-        private val storage = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
-        private val umn: UMN = IndexingUMN(storage, setOf())
-
-        @Test fun `finds the UMN in the chain`() {
-            assertSame(umn, umn.facet<IndexingUMN>())
-            assertSame(storage, umn.facet<MvstoreUMN>())
-        }
-
-        @Test fun `fails when the chain has no such UMN`() {
-            assertFailsWith<IllegalArgumentException> { umn.facet<AnnouncingUMN>() }
-        }
-    }
 }

@@ -2,12 +2,12 @@ package com.gitlab.mvysny.umn.sync.tester
 
 import com.gitlab.mvysny.umn.core.*
 import com.gitlab.mvysny.umn.sync.GlobalLogClient
-import com.gitlab.mvysny.umn.sync.SyncingUMN
-import com.gitlab.mvysny.umn.sync.syncing
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.util.*
 import kotlin.test.expect
 
@@ -17,12 +17,12 @@ import kotlin.test.expect
  *
  * ```
  * @Nested inner class OnInMemory : WriterReaderTestBattery(3) {
- *     override fun newStorage(): UMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+ *     override fun openNode(options: UMN.Options.() -> Unit): UMN = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver, options)
  *     override fun newClient(): GlobalLogClient = log.newClient()
  * }
  * ```
  *
- * The battery's own `@BeforeEach` calls [newStorage] and [newClient], before any `@BeforeEach` of
+ * The battery's own `@BeforeEach` calls [openNode] and [newClient], before any `@BeforeEach` of
  * a subclass: create the global log in an enclosing class.
  * @param readerCount number of readers, 1 or higher
  */
@@ -32,9 +32,9 @@ abstract class WriterReaderTestBattery(private val readerCount: Int) {
     }
 
     /**
-     * A basic root storage, [com.gitlab.mvysny.umn.core.MvstoreUMN], e.g. its `inMemory()`.
+     * Opens a new node with [options], say through [UMN.inMemory].
      */
-    abstract fun newStorage(): UMN
+    abstract fun openNode(options: UMN.Options.() -> Unit): UMN
 
     abstract fun newClient(): GlobalLogClient
 
@@ -60,13 +60,11 @@ abstract class WriterReaderTestBattery(private val readerCount: Int) {
         isServerDown = false
     }
 
-    private val idx = IndexingUMN.IndexDef.simple("length", { setOf(it.length) }, String::class)
-    private fun createUMN(): UMN {
-        val storage = newStorage()
-        val indexing = IndexingUMN(storage, setOf(idx))
-        val syncing = indexing.syncing(::newClient, JavaDocumentSerializer, true)
-        return syncing
-    }
+    private val idx = IndexDef.simple("length", { setOf(it.length) }, String::class)
+    private fun createUMN(): UMN = openNode {
+        indices(idx)
+        sync(clientProvider = ::newClient)
+    }.apply { syncer.start() }
 
     private lateinit var writer: UMN
     private lateinit var readers: List<UMN>
@@ -100,7 +98,7 @@ abstract class WriterReaderTestBattery(private val readerCount: Int) {
         allClients().forEach { umn ->
             expectAsync(true) { umn.exists(id) }
             // a node applies a pulled record to its storage first, its indices a moment later
-            expectAsync(id to "askdj124389akj") { umn.facet<IndexingUMN>().getIndex(idx).findFirstDoc(For.Key(14)) }
+            expectAsync(id to "askdj124389akj") { umn.index(idx).findFirstDoc(For.Key(14)) }
         }
     }
     @Test fun `create()+update() propagates properly`() {
@@ -108,8 +106,8 @@ abstract class WriterReaderTestBattery(private val readerCount: Int) {
         writer.update(id, "foo")
         allClients().forEach { umn ->
             expectAsync("foo") { umn.find(id, String::class) }
-            expectAsync(null) { umn.facet<IndexingUMN>().getIndex(idx).findFirstDoc(For.Key(14)) }
-            expectAsync(id to "foo") { umn.facet<IndexingUMN>().getIndex(idx).findFirstDoc(For.Key(3)) }
+            expectAsync(null) { umn.index(idx).findFirstDoc(For.Key(14)) }
+            expectAsync(id to "foo") { umn.index(idx).findFirstDoc(For.Key(3)) }
         }
     }
     @Test fun `create()+update()+delete() propagates properly`() {
@@ -118,8 +116,8 @@ abstract class WriterReaderTestBattery(private val readerCount: Int) {
         writer.delete(id)
         allClients().forEach { umn ->
             expectAsync(null) { umn.find(id, String::class) }
-            expectAsync(null) { umn.facet<IndexingUMN>().getIndex(idx).findFirstDoc(For.Key(14)) }
-            expectAsync(null) { umn.facet<IndexingUMN>().getIndex(idx).findFirstDoc(For.Key(3)) }
+            expectAsync(null) { umn.index(idx).findFirstDoc(For.Key(14)) }
+            expectAsync(null) { umn.index(idx).findFirstDoc(For.Key(3)) }
         }
     }
 
@@ -158,9 +156,10 @@ abstract class WriterReaderTestBattery(private val readerCount: Int) {
 
 /**
  * Tests a more realistic scenario with n equivalent nodes, starting off a different state: adding sync
- * to already existing UMN databases syncs their documents. Run it like [WriterReaderTestBattery].
+ * to already existing UMN databases syncs their documents. Run it like [WriterReaderTestBattery]; it opens
+ * its nodes itself, each in a file of its own, reopened with sync and without.
  * @param nodeCount number of nodes, 2 or higher
- * @param awaitSync after starting [SyncingUMN], expect that a full sync will take at most this amount of milliseconds.
+ * @param awaitSync after starting the sync, expect that a full sync will take at most this amount of milliseconds.
  */
 abstract class SyncTestBattery(private val nodeCount: Int, private val awaitSync: Long = 300) {
     init {
@@ -168,32 +167,36 @@ abstract class SyncTestBattery(private val nodeCount: Int, private val awaitSync
     }
 
     /**
-     * A basic root storage, [com.gitlab.mvysny.umn.core.MvstoreUMN], e.g. its `inMemory()`.
-     */
-    abstract fun newStorage(): UMN
-
-    /**
      * Produces new unstarted client for every test.
      */
     abstract fun newClient(): GlobalLogClient
 
-    private val idx = IndexingUMN.IndexDef.simple("length", { setOf(it.length) }, String::class)
+    private val idx = IndexDef.simple("length", { setOf(it.length) }, String::class)
 
+    @TempDir lateinit var dir: File
+    private lateinit var files: List<File>
     private lateinit var nodes: List<UMN>
-    @BeforeEach fun createNodes() { nodes = List(nodeCount) { IndexingUMN(newStorage(), setOf(idx)) } }
+    private fun open(file: File, sync: Boolean): UMN = UMN.open(file, JavaDocumentSerializer, AutoTypeResolver) {
+        indices(idx)
+        if (sync) sync(clientProvider = ::newClient)
+    }.apply { if (sync) syncer.start() }
+    @BeforeEach fun createNodes() {
+        files = List(nodeCount) { File(dir, "node$it.db") }
+        nodes = files.map { open(it, sync = false) }
+    }
     @AfterEach fun closeNodes() { nodes.forEach { it.close() } }
 
     private fun withSync(awaitSync: Long, block: ()->Unit) {
-        val oldNodes = nodes
-        nodes = nodes.map { it.syncing(::newClient, JavaDocumentSerializer, true) }
+        nodes.forEach { it.close() }
+        nodes = files.map { open(it, sync = true) }
         try {
             // the sync runs in bg, wait a bit until all changes are distributed
             Thread.sleep(awaitSync)
             block()
         } finally {
-            nodes.forEach { (it as SyncingUMN).syncer.apply { close(); awaitClose() } }
+            nodes.forEach { it.close() }
+            nodes = files.map { open(it, sync = false) }
         }
-        nodes = oldNodes
     }
 
     @Test fun `create() propagates properly`() {

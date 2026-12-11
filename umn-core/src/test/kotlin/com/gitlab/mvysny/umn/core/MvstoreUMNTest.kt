@@ -15,11 +15,11 @@ import kotlin.test.expect
 
 class MvstoreUMNTest {
     @Nested inner class InMemoryTests : GenericUmnTestBattery() {
-        override fun newUmn(): UMN = MvstoreUMN(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver)
+        override fun newUmn(): UMNLayer = MvstoreUMN(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver)
     }
 
     @Nested inner class FileBasedTests : GenericUmnTestBattery() {
-        override fun newUmn(): UMN = createMvstoreUMN()
+        override fun newUmn(): UMNLayer = createMvstoreUMN()
     }
 
     @Test fun `threads opening a new utility map at once all write into one map`() {

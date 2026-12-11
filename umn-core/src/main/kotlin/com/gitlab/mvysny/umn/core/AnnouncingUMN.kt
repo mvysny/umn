@@ -12,7 +12,7 @@ import kotlin.reflect.KClass
  * Thread-safe.
  * @property listener notified of mutate operations.
  */
-public class AnnouncingUMN(override val delegate: UMN, public val listener: Listener) : UMN {
+internal class AnnouncingUMN(override val delegate: UMNLayer, public val listener: Listener) : UMNLayer {
     /**
      * Listens on log events (on all mutation operations). May be called from multiple threads at once.
      */
@@ -78,13 +78,13 @@ public sealed class LogRecord(public open val id: UUID) {
      * Applies this record to the [umn]: it either creates a ducment with given ID, updates it or deletes it, based on the
      * type of this record.
      */
-    public abstract fun applyTo(umn: UMN)
+    internal abstract fun applyTo(umn: UMNLayer)
 
     /**
      * A [document] with given [type] has been created.
      */
     public data class DocumentCreated(val document: Any, val type: DocType, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMN) {
+        override fun applyTo(umn: UMNLayer) {
             umn.create(document, id)
         }
 
@@ -114,7 +114,7 @@ public sealed class LogRecord(public open val id: UUID) {
      * @property serializedDocumentWithType serialized document
      */
     public class DocumentCreated2(public val serializedDocumentWithType: SerializedDocument, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMN) {
+        override fun applyTo(umn: UMNLayer) {
             throw IllegalStateException("Should not be called")
         }
 
@@ -132,7 +132,7 @@ public sealed class LogRecord(public open val id: UUID) {
      * A document with given [id] has been deleted.
      */
     public data class DocumentDeleted(override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMN) {
+        override fun applyTo(umn: UMNLayer) {
             umn.delete(id)
         }
 
@@ -151,7 +151,7 @@ public sealed class LogRecord(public open val id: UUID) {
      * A document with [id] and given [type] has been updated to [document].
      */
     public data class DocumentUpdated(val document: Any, val type: DocType, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMN) {
+        override fun applyTo(umn: UMNLayer) {
             if (umn.exists(id)) {
                 umn.update(id, document)
             }

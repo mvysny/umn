@@ -1,112 +1,222 @@
 package com.gitlab.mvysny.umn.core
 
+import com.gitlab.mvysny.umn.sync.GlobalLogClient
+import com.gitlab.mvysny.umn.sync.SyncingUMN
+import com.gitlab.mvysny.umn.sync.Syncer
+import com.gitlab.mvysny.umn.sync.batch
+import com.gitlab.mvysny.umn.sync.syncing
+import org.h2.mvstore.MVStore
 import java.io.Closeable
+import java.io.File
 import java.util.*
 import kotlin.reflect.KClass
 
 /**
- * A map-value NoSQL storage of documents, keyed by auto-generated UUIDs. There are the following implementations of the store:
- * * The [MvstoreUMN] H2 MVStore which offers unparalleled speed
+ * A node's documents, keyed by generated UUIDs, with the indices and the sync [open] was given:
  *
- * The basic functionality of this key store can be enhanced greatly by wrappers:
- * * The [IndexingUMN] which allows you to create indices over documents
- * * The [AnnouncingUMN] which captures changes in the storage as a replayable list of events which also provides synchronization capabilities.
+ * ```
+ * val umn = UMN.open(file, serializer, typeToClassResolver) {
+ *     indices(idxSurname)
+ *     sync { createProxyClient() }
+ * }
+ * val id = umn.create(Person("Martin", "Vysny"))
+ * umn.index(idxSurname).findAllDocs(For.Key("Vysny"))
+ * umn.syncer.start()
+ * ```
  *
- * Generally the actual storage implementations (such as [MvstoreUMN]) define how exactly objects are serialized to byte arrays, or
- * deserialized back.
+ * Open it the same way every time: an index left out has its entries cleared, and the changes made while opened without
+ * its sync are never sent.
  *
- * Thread safety: to be decided, currently some implementors may be thread-unsafe.
+ * Thread-safe.
  */
-public interface UMN : Closeable {
+public class UMN private constructor(
+    private val top: UMNLayer,
+    private val indexing: IndexingUMN?,
+    private val syncing: SyncingUMN?,
+) : Closeable {
     /**
-     * Puts a new [document] into the database, returning a new generated unique ID for the document.
+     * Stores [document] under a new ID, which it returns.
      */
-    public fun create(document: Any): UUID
+    public fun create(document: Any): UUID = top.create(document)
 
     /**
-     * Finds a document with given [id] and converts it to given [clazz]. If there is no such document or it has been deleted, returns null.
-     * @param clazz only used for casting purposes - the actual document type is stored in the database.
+     * @param clazz only casts: the type stored with the document decides what it deserializes into.
      */
-    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V?
+    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = top.find(id, clazz)
 
     /**
-     * Low-level API, don't use. Finds a document with given [id] and returns its serialized form. If there is no such document or it has been deleted, returns null.
+     * @param clazz only casts: the type stored with the document decides what it deserializes into.
+     * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun findSerialized(id: UUID): SerializedDocument?
+    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = top.get(id, clazz)
+
+    public fun exists(id: UUID): Boolean = top.exists(id)
 
     /**
-     * Checks whether a document with given [id] exists.
+     * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun exists(id: UUID): Boolean
+    public fun update(id: UUID, document: Any): Unit = top.update(id, document)
 
     /**
-     * Retrieves a document with given [id], failing if no such document exists.
-     * @param clazz only used for casting purposes - the actual document type is stored in the database.
-     * @throws IllegalArgumentException if no document with given ID exists.
+     * Deletes the document [id]; does nothing if there's none.
      */
-    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = find(id, clazz) ?: throw IllegalArgumentException("No document with id $id")
+    public fun delete(id: UUID): Unit = top.delete(id)
 
     /**
-     * Overwrites a [document] with given [id]. The document must exist!
-     * @throws IllegalArgumentException if no document with given ID exists.
+     * Every document's ID, in no particular order, read lazily. Documents may be changed or deleted while it is walked; it
+     * doesn't see that, so it may return the ID of a document deleted meanwhile.
      */
-    public fun update(id: UUID, document: Any)
+    public fun getSequenceOfIDs(): Sequence<UUID> = top.getSequenceOfIDs()
+
+    public fun isEmpty(): Boolean = top.isEmpty()
 
     /**
-     * Deletes the document with given [id]. Does nothing if the document does not exist.
-     */
-    public fun delete(id: UUID)
-
-    /**
-     * INTERNAL USE ONLY. Puts a [document] with given [id] to the database.
-     * Does nothing if there already is a document with given ID.
+     * Runs [block], committing its changes once, as it returns, rather than each as it's made: for many changes in a row,
+     * which with sync would pay a commit each (`D_commit_per_local_edit`).
      *
-     * Never use directly! Only used by [com.gitlab.mvysny.umn.sync.SyncingUMN] to apply changes. This function breaks the guarantee that a document
-     * delete with given id is permanent and irreversible. @todo mavi why is this guarantee important and what would breaking of this cause?
-     * @return true if the document was non-existent and was created, false if it already existed and nothing was done
+     * ```
+     * umn.batch {
+     *     notes.forEach { umn.update(it.id, it.copy(tags = it.tags + tag)) }
+     * }
+     * ```
+     *
+     * Not a transaction: a [block] that throws keeps the changes it made, committed as it throws. Until it returns, a kill may
+     * lose them, and, rarely, keep a document without its outgoing record, never pushed (`R_mvstore_store_per_map`). Batches
+     * nest, the outermost committing; changes other threads make meanwhile commit each. Without sync, [block] runs and then
+     * commits.
      */
-    public fun create(document: Any, id: UUID): Boolean
+    public fun <T> batch(block: () -> T): T = top.batch(block)
 
     /**
-     * UMN employs the delegate pattern, e.g. [IndexingUMN] allows you to have document indices but it uses delegate [UMN]
-     * to store those documents. Having delegate in the API allows you to find particular UMN wrapper in the chain of delegates.
+     * The index [def], to look documents up by its keys.
+     * @throws IllegalStateException if [open] wasn't given [def].
      */
-    public val delegate: UMN?
+    public fun <K : Comparable<K>, D : Any, V : Any> index(def: IndexDef<K, D, V>): IndexImpl<K, D, V> =
+        checkNotNull(indexing) { "$def: this UMN was opened with no indices; pass them to UMN.open()'s indices()" }.getIndex(def)
 
     /**
-     * Resolves [DocType] to Class so that [find]/[get] can deserialize document properly from the storage. Also used by [IndexingUMN.delete]
-     * since it needs to load the document first, to properly remove indices.
+     * Starts and stops the sync, and tells how far it got.
+     * @throws IllegalStateException if [open] wasn't given a sync.
      */
-    public val typeToClassResolver: TypeToClassResolver
+    public val syncer: Syncer
+        get() = checkNotNull(syncing) { "This UMN was opened with no sync; pass UMN.open() a sync { }" }.syncer
 
     /**
-     * Returns a lazily evaluated sequence of all document IDs. No specific order is imposed.
-     *
-     * This function is faster than [getSequenceOfSerializedDocs] since it doesn't load the documents.
-     *
-     * It is safe to modify the UMN database (e.g. deleting documents) while iterating.
-     * The sequence must not reflect further modifications; the sequence may thus return IDs of documents that were meanwhile deleted.
+     * Stops the sync, if any, then closes the store.
      */
-    public fun getSequenceOfIDs(): Sequence<UUID>
-
-    /**
-     * Returns a lazily evaluated sequence of documents and their IDs present in the UMN. The documents are returned in no specific order.
-     *
-     * This function is slower than [getSequenceOfIDs] since it doesn't load the documents.
-     *
-     * It is safe to modify the UMN (e.g. deleting documents) while iterating.
-     * The sequence must not reflect further modifications; however the sequence will only return documents that are still available.
-     * @return a sequence of pairs; [Pair.first] is the document ID, [Pair.second] is the serialized document.
-     */
-    public fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> = getSequenceOfIDs().mapNotNull { id ->
-        val doc = findSerialized(id)
-        if (doc == null) null else id to doc
+    override fun close() {
+        top.close()
     }
 
     /**
-     * If true, the UMN is empty (there are no documents).
+     * What [UMN.open] keeps beside the documents: indices, and a sync with a global log.
      */
-    public fun isEmpty(): Boolean = getSequenceOfIDs().none()
+    public class Options internal constructor() {
+        internal var indices: Set<IndexDef<*, *, *>>? = null
+        internal var clientProvider: (() -> GlobalLogClient)? = null
+        internal var forceRestartSync: Boolean = false
+
+        /**
+         * Keeps [indices] in step with every change, the synced ones included. [UMN.open] builds each one not built yet,
+         * walking every document once, before it returns (`D_build_index_on_open`). An index once built is never rebuilt:
+         * to change its [IndexDef.keyGetter] or key type, give it a new name.
+         */
+        public fun indices(indices: Set<IndexDef<*, *, *>>) {
+            this.indices = indices
+        }
+
+        public fun indices(vararg indices: IndexDef<*, *, *>) {
+            indices(indices.toSet())
+        }
+
+        /**
+         * Records every change for the global log the clients of [clientProvider] reach; [UMN.syncer] starts the sync. A
+         * store opened with sync for the first time records every document it holds as created.
+         *
+         * A change then commits before it returns, on the calling thread: a killed process keeps it, and its outgoing
+         * record. A power cut may still lose it, as H2 doesn't sync the file to disk (`R_kill_vs_crash`). Many changes in a
+         * row commit once with [UMN.batch].
+         *
+         * @param clientProvider creates a client, not started yet, whenever the syncer connects: on [Syncer.start], and
+         * after a failed connection, past a back-off. The syncer closes the client when it stops, or when its connection
+         * fails. Called on the syncer's own thread, as are the client's methods.
+         * @param forceRestartSync DANGEROUS: throws out this node's sync history, records every document anew, pushes it
+         * all to the global log and pulls the global log from its start, which may duplicate records and overwrite data.
+         * Only for moving the nodes to a new sync server. Stored by the time [UMN.open] returns: killed before then, the
+         * node may forget the switch and pull the new server's log from the old one's position, skipping records for good,
+         * so pass it on every start until an open with it has returned.
+         */
+        public fun sync(forceRestartSync: Boolean = false, clientProvider: () -> GlobalLogClient) {
+            this.clientProvider = clientProvider
+            this.forceRestartSync = forceRestartSync
+        }
+    }
+
+    public companion object {
+        /**
+         * Opens the node's store in [file], creating it if there's none: compressed, with H2's defaults, which keep the
+         * file small (`D_node_auto_compaction`).
+         *
+         * First rewrites the file into a copy without the pages H2 1.4.197 and 1.4.198 leaked into it, if it has any
+         * (`D_drop_leaked_pages`). A leaked page keeps its chunk in the file for good, and keeps 1.4.200's background
+         * writer rewriting the store for as long as it is open (`R_mvstore_197_meta_leak`). The first open of a file
+         * walks every map's tree, and copies the file only if a page leaked; it then marks the file checked, so every
+         * later open only reads that mark. On a desktop's cold start: 0.1 s for a clean file, 0.3–1 s for a copy of up
+         * to 18 MB of live data, then a few ms; a phone takes several times that. A failed copy, or too little disk for
+         * one, is logged and leaves the file as it was; a kill leaves the old file or the new one, whole.
+         *
+         * Blocks the calling thread, building new indices too ([Options.indices]).
+         *
+         * A store UMN 0.8 wrote opens empty: its untyped documents stay unread in the `ROOT` map, and every open logs an
+         * ERROR.
+         *
+         * @throws IllegalStateException if H2 can't open the file, say another process holds its lock.
+         */
+        public fun open(file: File, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
+                        options: Options.() -> Unit = {}): UMN {
+            val opts = Options().apply(options)
+            return build(MvstoreUMN.open(file, serializer, typeToClassResolver), serializer, opts)
+        }
+
+        /**
+         * A node held in memory only, gone once closed: for tests, and for anything that needs no file. It serializes
+         * documents and keys and orders keys exactly as a file-backed store does, so a document or an index key that
+         * doesn't serialize fails here, not first in production.
+         */
+        public fun inMemory(serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
+                            options: Options.() -> Unit = {}): UMN {
+            val opts = Options().apply(options)
+            return build(MvstoreUMN.inMemory(serializer, typeToClassResolver), serializer, opts)
+        }
+
+        /**
+         * Opens a node over a [store] its caller opened, for tests and tools that open it their own way: read-only, with
+         * tuned timers, or reading its maps raw. It skips what the [open] taking a file does before the store opens; a
+         * store opened here keeps the default `autoCompactFillRate`, or its file only grows (`D_node_auto_compaction`).
+         *
+         * Never open two over one store: their syncers would share the outgoing buffer, and send every change twice.
+         *
+         * @param store closed by [close], or when this throws.
+         */
+        public fun open(store: MVStore, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
+                        options: Options.() -> Unit = {}): UMN {
+            val opts = Options().apply(options)
+            return build(MvstoreUMN(store, serializer, typeToClassResolver), serializer, opts)
+        }
+
+        private fun build(store: MvstoreUMN, serializer: DocumentSerializer, options: Options): UMN = try {
+            val indexing = options.indices?.let { IndexingUMN(store, it) }
+            val below: UMNLayer = indexing ?: store
+            val syncing = options.clientProvider?.let {
+                below.syncing(it, serializer, forceRestartSync = options.forceRestartSync)
+            }
+            UMN(syncing ?: below, indexing, syncing)
+        } catch (t: Throwable) {
+            // else the file stays locked until the JVM exits
+            runCatching { store.close() }.exceptionOrNull()?.let { t.addSuppressed(it) }
+            throw t
+        }
+    }
 }
 
 /**
@@ -129,16 +239,6 @@ public typealias DocType = Short
  * serialized document itself, saved via the [DocumentSerializer].
  */
 public typealias SerializedDocument = ByteArray
-
-public fun <T: UMN> umnfacet(this_: UMN, clazz: KClass<T>): T {
-    if (clazz.java.isInstance(this_)) {
-        return clazz.java.cast(this_)
-    }
-    val d = this_.delegate ?: throw IllegalArgumentException("This UMN chain contains no instance of $clazz")
-    return umnfacet(d, clazz)
-}
-
-public inline fun <reified T: UMN> UMN.facet(): T = umnfacet(this, T::class)
 
 /**
  * A very simple key-value store. An internal API, used by various implementations of [UMN] to store stuff there. Should not be used by

@@ -1,6 +1,6 @@
 package compat
 
-import com.gitlab.mvysny.umn.core.MvstoreUMN
+import com.gitlab.mvysny.umn.core.UMN
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -11,7 +11,7 @@ import kotlin.test.assertNotEquals
 
 /**
  * The pages H2 1.4.197 leaked into a phone's file (`R_mvstore_197_meta_leak`), which 0.15 wrote, dropped by HEAD's
- * [MvstoreUMN.open] before it opens the file, as a phone's newer app opens it. No server: the node never synced.
+ * [UMN.open] before it opens the file, as a phone's newer app opens it. No server: the node never synced.
  */
 class LeakedPagesTest {
     @TempDir
@@ -22,13 +22,13 @@ class LeakedPagesTest {
         arrayOf("session", file.toString(), "ws://unused", "http://unused", "user", "pass", "plain", *ops)
 
     /**
-     * The file [file] names: [MvstoreUMN.open] renames a copy over it only when a page leaked.
+     * The file [file] names: [UMN.open] renames a copy over it only when a page leaked.
      */
     private fun fileKey(): Any = Files.readAttributes(file, BasicFileAttributes::class.java).fileKey()
         ?: error("this file system names no file by a key")
 
     private fun open() {
-        MvstoreUMN.open(file.toFile(), Schema.SERIALIZER, Schema.TYPES).close()
+        UMN.open(file.toFile(), Schema.SERIALIZER, Schema.TYPES).close()
     }
 
     @Test

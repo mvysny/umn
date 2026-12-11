@@ -27,23 +27,20 @@ val request = Request.Builder().url("wss://umn-proxy-hostname:10146")
 ProxyClient(httpClient, request, "username", "password")
 ```
 
-To add syncing capabilities to your existing UMN database:
+To add syncing capabilities to your existing UMN database, open it with sync, every time from now on:
 
 ```kotlin
-val umn = ...
 val httpClient = OkHttpClient()
 val request = Request.Builder().url("wss://umn-proxy-hostname:10146")
 
-val syncingumn = umn.syncing({
-    ProxyClient(httpClient, request, "username", "password")
-}, JavaDocumentSerializer, true)
-// the sync is now started. You must use syncingumn from now on - if you add documents to
-// the original umn the changes will not be propagated to syncingumn.
+val umn = UMN.open(dbfile, serializer, typeToClassResolver) {
+    sync { ProxyClient(httpClient, request, "username", "password") }
+}
 
-syncingumn.syncer.start()
-syncingumn.syncer.stop()
+umn.syncer.start()
+umn.syncer.stop()
 
-syncingumn.close()
+umn.close()
 ```
 
 ### Secure websockets over HTTPS/SSL

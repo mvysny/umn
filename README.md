@@ -150,20 +150,17 @@ fun main(args: Array<String>) {
     val dbfile = File("/home/mavi/temp/testdb.db")
     // beware! Don't use JavaDocumentSerializer nor AutoTypeResolver for production!
     // see those classes's javadoc for more info.
-    var umn: UMN = MvstoreUMN.open(dbfile, JavaDocumentSerializer, AutoTypeResolver)
-    // optionally to add indices: umn = IndexingUMN(umn, umnIndices)
-
-    umn.use {
+    UMN.open(dbfile, JavaDocumentSerializer, AutoTypeResolver).use { umn ->
         // creates new person and auto-generates ID for it
         val id: UUID = umn.create(Person(name = "Martin", surname = "Vysny"))
         println(umn.get(id, Person::class))  // will print Person(name = "Martin", surname = "Vysny")
         // deletes the person
-        umn.delete(id, Person::class)
+        umn.delete(id)
     }
 }
 ```
 
-Open the store with `MvstoreUMN.open()`, which first drops the pages H2 1.4.197 and 1.4.198 may
+`UMN.open()` first drops the pages H2 1.4.197 and 1.4.198 may
 have leaked into a file UMN 0.18 or older wrote: they keep their chunks in the file and keep H2
 1.4.200's background writer rewriting the store for as long as it is open. The first open rewrites
 such a file; every later one checks it within milliseconds. On a desktop's cold start the first
@@ -181,7 +178,7 @@ the user's whole log, also runs about 10× longer at 256 KB.
 
 So you've been using SQL databases, you're accustomed to write SELECTs, creating indices and other
 stuff common for SQL databases. Well, NoSQL is something completely different. If you check out
-the database API (summed in the [UMN](umn-core/src/main/kotlin/com/gitlab/mvysny/umn/core/UMN.kt) interface),
+the database API (summed in the [UMN](umn-core/src/main/kotlin/com/gitlab/mvysny/umn/core/UMN.kt) class),
 you'll basically see three methods:
 
 * `create(obj: Any): UUID` which takes a Java Object and saves it into the database under a generated UUID;
@@ -225,7 +222,7 @@ a document and returns a set of keys under which the document needs to be access
 In this case, it's the first name:
 
 ```kotlin
-val index = IndexingUMN.IndexDef.simple<String, Person>("person_firstname", 
+val index = IndexDef.simple<String, Person>("person_firstname", 
     { doc -> setOf(doc.name) }, Person::class)
 ```
 
@@ -236,14 +233,16 @@ a goulash of objects of various types; in UMN terms Java object is the same as d
 Now you need to tell UMN to use this index. That's easy:
 
 ```kotlin
-umn = IndexingUMN(umn, setOf(index))
+val umn = UMN.open(dbfile, JavaDocumentSerializer, AutoTypeResolver) {
+    indices(index)
+}
 ```
 
 However, keep in mind:
 
 * Provide the same set of indices every time you open the UMN database.
-  * A new index is built over the existing documents when `IndexingUMN` is constructed: the
-    constructor walks and deserializes every document once, so that one open takes as long as
+  * A new index is built over the existing documents when `UMN.open()` is first given it: the
+    open walks and deserializes every document once, so that one open takes as long as
     reading the whole database. On Android, open it off the main thread: a dictionary-sized
     database takes seconds, close to the 5-second ANR limit.
   * An index is built once and never rebuilt. To change its indexing function or key type, give it
@@ -258,14 +257,14 @@ synced over network to other clients. Every client maintains its own indices sep
 Anyway. Now we can simply look up all people named 'Martin':
 
 ```kotlin
-umn.facet<IndexingUMN>().getIndex(index).findAllDocs(For.Key("Martin"))
+umn.index(index).findAllDocs(For.Key("Martin"))
 ```
 
 You can also search for multiple keys at once efficiently; you can even search for a range:
 
 ```kotlin
-umn.facet<IndexingUMN>().getIndex(index).findAllDocs(For.KeySet("Martin", "Matti", "Ben"))
-umn.facet<IndexingUMN>().getIndex(index).findAllDocs(For.KeyRange("A".."F"))
+umn.index(index).findAllDocs(For.KeySet("Martin", "Matti", "Ben"))
+umn.index(index).findAllDocs(For.KeyRange("A".."F"))
 ```
 
 Beware: Java `Comparable` is used; the above range lookup will not find "Fredu" because the Java String
@@ -286,17 +285,19 @@ surname, and keep them sorted first by surname, then by first name.
 A `CompositeKey` orders by its first part, then by its second, and so on:
 
 ```kotlin
-val idxSurnameFirstname = IndexingUMN.IndexDef.simple<CompositeKey, Person>("person_surname_firstname",
+val idxSurnameFirstname = IndexDef.simple<CompositeKey, Person>("person_surname_firstname",
     { doc -> setOf(CompositeKey.of(doc.surname, doc.name)) }, Person::class)
 ```
 
 Keep one type per position: parts of different types sort by type, not by value, so an `Int` 5
 sorts before a `Long` 3.
 
-We need to register the index to the `IndexingUMN` wrapper:
+We need to pass both indices to `UMN.open()`:
 
 ```kotlin
-umn = IndexingUMN(umn, setOf(index, idxSurnameFirstname))
+val umn = UMN.open(dbfile, JavaDocumentSerializer, AutoTypeResolver) {
+    indices(index, idxSurnameFirstname)
+}
 ```
 
 Now we can look up all "Vysny" guys, sorted by first name. `For.prefix` matches every key that
@@ -304,7 +305,7 @@ starts with the given parts:
 
 ```kotlin
 val vysny = For.prefix(CompositeKey.of("Vysny"))
-val personnel = umn.facet<IndexingUMN>().getIndex(idxSurnameFirstname).findAllDocs(vysny)
+val personnel = umn.index(idxSurnameFirstname).findAllDocs(vysny)
 ```
 
 However that would take up lots of memory if there were lots of matching persons. We can use an
@@ -312,7 +313,7 @@ iterator which will lazily fetch the guys for us from the database:
 
 ```kotlin
 val personnel: Sequence<Pair<UUID, Person>> =
-    umn.facet<IndexingUMN>().getIndex(idxSurnameFirstname).getSequenceOfDocs(vysny)
+    umn.index(idxSurnameFirstname).getSequenceOfDocs(vysny)
 personnel.forEach { (_, person) -> println(person) }
 ```
 
@@ -335,9 +336,9 @@ For example, imagine that you have an index that extracts titles from your Artic
 `ListView`, newest first:
 
 ```kotlin
-val articleTitleIdxDef: IndexingUMN.IndexDef<String, Article, Article> = IndexingUMN.IndexDef.simple("article_title",
+val articleTitleIdxDef: IndexDef<String, Article, Article> = IndexDef.simple("article_title",
         { doc -> setOf("${doc.created.isoFormat()}: ${doc.title}") }, Article::class)  // an ISO date sorts as text
-val index = indexingUMN.getIndex(articleTitleIdxDef)
+val index = umn.index(articleTitleIdxDef)
 val titles: List<String> = index.keyPagedList(30, descending = true, dataMissingMarker = "Please refresh")
 listView.adapter = ArrayAdapter(ctx, android.R.layout.simple_list_item_1, titles)
 ```
@@ -346,29 +347,6 @@ listView.adapter = ArrayAdapter(ctx, android.R.layout.simple_list_item_1, titles
 articles. Its size is fixed when it's created, so the `ListView` never sees it change unannounced: after the index
 changes, create a new list and notify the adapter. Until then, a key deleted since reads as `"Please refresh"`.
 To page by hand, `index.keyCount()` and `index.keyPage(0..29, descending = true)`.
-
-## Facet / Layouts
-
-> This is a nitty-gritty low-level description of the UMN architecture. For a quick start, you don't
-need to read this stuff.
-
-The UMN database does not offer all of the functionality in one layer. You start by the actual storage, which
-is `MvstoreUMN` (file-backed, or `MvstoreUMN.inMemory()` for tests) and implements the `UMN` interface.
-
-To add support for indices, you wrap existing `UMN` with an `IndexingUMN`. IndexingUMN delegates all calls
-to the underlying UMN storage (so that the documents are actually stored) but also updates indices
-for every document created, updated or deleted.
-
-To add support for sync, you wrap existing `UMN` with SyncingUMN which delegates all calls to the underlying UMN
-storage but also broadcasts the changes as a log to all other clients via a server.
-
-The important thing to keep in mind is to never call methods directly on the `MvstoreUMN` once
-it has been wrapped in, say, `IndexingUMN`. If you do, the `IndexingUMN` will not learn of the
-changes and the indices will not be updated. Always call methods on the last layout wrapped.
-
-However, if all you have is a SyncingUMN, you can't cast it to `IndexingUMN` to retrieve indices.
-That's why there is the `facet()` method which will traverse delegates until `IndexingUMN` (or
-any other UMN type) is found.
 
 ## Syncing
 
@@ -410,28 +388,30 @@ fun createProxyClient(): GlobalLogClient {
 }
 ```
 
-Let's now wrap your UMN database to add syncing capabilities:
+Let's now open your UMN database with sync, and start it:
 
 ```kotlin
-val syncingUMN = umn.syncing({ createProxyClient() }, JavaDocumentSerializer, true)
+val umn = UMN.open(dbfile, JavaDocumentSerializer, AutoTypeResolver) {
+    sync { createProxyClient() }
+}
+umn.syncer.start()
 ```
 
 > *Note*: `JavaDocumentSerializer` is really only good for testing purposes, since it uses plain Java Serialization
 which is not portable between different Java JDKs (or even different Java versions). You're urged to implement your own
 document serializer, e.g. using [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization).
 
-Done. Just remember to use `syncingUMN` to update the database from now on. `syncingUMN` will intercept all
-database changes and transmit them to the UMN Proxy Server. It will also apply all changes made by other
-nodes.
+Done. Every change to `umn` is transmitted to the UMN Proxy Server, and the changes made by other
+nodes are applied to it, its indices included.
 
-Every change through `syncingUMN` is committed to the file before the call returns, so an app the
+Every change to a syncing `umn` is committed to the file before the call returns, so an app the
 system kills right after keeps it, and later sends it. That costs ~1.4 ms a change on an API 22
 emulator, on the calling thread. For many changes in a row, say tagging a hundred notes, wrap them in
 `batch`, which commits once, as it returns:
 
 ```kotlin
-syncingUMN.batch {
-    notes.forEach { syncingUMN.update(it.id, it.copy(tags = it.tags + tag)) }
+umn.batch {
+    notes.forEach { umn.update(it.id, it.copy(tags = it.tags + tag)) }
 }
 ```
 
@@ -441,13 +421,13 @@ kill may lose them.
 When the connection drops, say the phone goes offline, the syncer reconnects by itself with a new
 client from `createProxyClient()`, waiting from 1 second up to 1 minute between attempts. Changes
 made meanwhile wait in the node's outgoing log. Only a wrong username or password stops the syncer;
-`syncingUMN.syncer.stop()` and `start()` it again once the credentials are fixed.
+`umn.syncer.stop()` and `start()` it again once the credentials are fixed.
 
 To show the user what the syncer is doing, say "offline" or "wrong password", set a status listener.
 It hears the current status first, then every change, on the syncer's own thread:
 
 ```kotlin
-syncingUMN.syncer.setStatusListener { status ->
+umn.syncer.setStatusListener { status ->
     when (status) {
         SyncerStatus.Stopped, SyncerStatus.Connecting, SyncerStatus.Connected -> {}
         is SyncerStatus.Offline -> when (status.cause) {
@@ -459,7 +439,7 @@ syncingUMN.syncer.setStatusListener { status ->
 }
 ```
 
-`syncingUMN.syncer.status` is the current status, and `setStatusListener(null)` removes the listener.
+`umn.syncer.status` is the current status, and `setStatusListener(null)` removes the listener.
 
 How far the sync has got, readable from any thread:
 
@@ -479,21 +459,20 @@ Every node keeps its own outgoing log, and all sync logic runs on the nodes: the
 stores the log and relays it. This has a couple of disadvantages and
 it is very important to remember those, otherwise you'll get very weird behavior.
 
-It is possible to apply `.syncing` to already existing UMN database. When `.syncing` is applied for the first time,
+It is possible to open an already existing UMN database with sync. When it is opened with sync for the first time,
 it will fake the log by creating `CreateRecord` for every document present in the database, and it will transmit those records
-to other nodes. However, this is done only once. If you keep using the unwrapped `umn` to store documents (instead of the `syncingUMN`),
-the changes will never be picked up by `syncingUMN`  and they will never be transmitted.
+to other nodes. However, this is done only once.
 
 It's important to remember that:
-- If you used UMN without syncing capabilities in your app, it is OK to add sync support: simply wrap the old UMN
-via `.syncing` and keep using only the wrapped instance.
-- However, if you decide to remove syncing capabilities by removing the `.syncing` call, any further changes will never be
+- If you used UMN without syncing capabilities in your app, it is OK to add sync support: simply pass `sync` to
+`UMN.open()` from then on.
+- However, if you decide to remove syncing capabilities by no longer passing `sync`, any further changes will never be
 picked up by the syncer. Never do that, or your node will never sync changes, even if you decide to
 re-enable sync later on.
 
 ### Switching To Another Global Log
 
-Every `syncingUMN` builds its own mutation log, which it then tries to send to
+Every syncing node builds its own mutation log, which it then tries to send to
 the global log. Once the log is transmitted to the server it is purged from the client,
 to save disk space.
 This optimization generally works fine, but it start to bit when you
@@ -505,15 +484,15 @@ and also because the log has been purged). There is however still a possibility 
 switch server, but it's experimental and unsupported. Read on.
 
 To switch to another sync server, make sure that the global log stored on that server is empty.
-Then, call `UMN.syncing()` function with `forceRestartSync` set to true. That will make
+Then, open the node with `sync(forceRestartSync = true) { … }`. That will make
 the node throw away the current mutation log, rebuild a new one and send it to the server.
 It will also reset the polling pointer and will poll everything from the server - however
 the server is empty so this is fine.
 
-The switch is stored by the time `syncing()` returns. A node killed before that may forget it,
+The switch is stored by the time `UMN.open()` returns. A node killed before that may forget it,
 and its next start, without the flag, would pull the new server's log from the old server's
 position, silently skipping records. So keep your own record of the pending switch, pass
-`forceRestartSync` on every start while it's there, and clear it only once `syncing()` has
+`forceRestartSync` on every start while it's there, and clear it only once `UMN.open()` has
 returned.
 
 Make sure to do this with ONE NODE ONLY - completely destroy other node's database and make

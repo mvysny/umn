@@ -85,7 +85,7 @@ class CompositeKeyTest {
     @Nested inner class InAnIndexOnDisk {
         private val file = File.createTempFile("composite", ".mv").absolutePath
         // a document "a:2" is keyed ("a", 2f)
-        private val idx = IndexingUMN.IndexDef.simple<CompositeKey, String>("composite",
+        private val idx = IndexDef.simple<CompositeKey, String>("composite",
             { doc -> setOf(CompositeKey.of(doc.substringBefore(':'), doc.substringAfter(':').toFloat())) }, String::class)
         private val keys = listOf(CompositeKey.of("a", 2f), CompositeKey.of("a", 10f), CompositeKey.of("b", 1f))
 

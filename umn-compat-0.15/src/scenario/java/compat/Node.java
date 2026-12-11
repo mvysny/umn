@@ -1,12 +1,8 @@
 package compat;
 
 import com.gitlab.mvysny.umn.core.For;
-import com.gitlab.mvysny.umn.core.IndexingUMN;
-import com.gitlab.mvysny.umn.core.MvstoreUMN;
 import com.gitlab.mvysny.umn.core.UMN;
 import com.gitlab.mvysny.umn.proxyclient.ProxyClient;
-import com.gitlab.mvysny.umn.sync.SyncingUMN;
-import com.gitlab.mvysny.umn.sync.SyncingUMNKt;
 import kotlin.Pair;
 import kotlin.jvm.JvmClassMappingKt;
 import kotlin.ranges.RangesKt;
@@ -40,8 +36,8 @@ import java.util.concurrent.TimeUnit;
  * }
  * }</pre>
  *
- * Every mutation goes through the outermost wrapper; items and categories are looked up through the indices, so a
- * stale index fails the step.
+ * Every mutation goes through {@link UmnApi#umn}; items and categories are looked up through the indices, so a stale index
+ * fails the step.
  */
 final class Node implements Closeable {
     private static final KClass<Object> ANY = JvmClassMappingKt.getKotlinClass(Object.class);
@@ -50,31 +46,21 @@ final class Node implements Closeable {
     private static final String OUTGOING_BUFFER = "__OUTGOING_BUFFER";
     private static final String LOG_POINTER = "__CURRENT_LOG_PTR";
 
+    private final UmnApi api;
     private final MVStore store;
-    private final IndexingUMN indexing;
-    private final SyncingUMN syncing;
     private final UMN umn;
     private final Remote remote;
     private final OkHttpClient http = new OkHttpClient.Builder().pingInterval(1, TimeUnit.MINUTES).build();
 
     /**
-     * @param remote {@code null} opens the node without the sync wrapper, so its changes queue nowhere: a node that
-     *               never synced
+     * @param remote {@code null} opens the node without sync, so its changes queue nowhere: a node that never synced
      */
     Node(File file, Remote remote) {
         this.remote = remote;
-        store = new MVStore.Builder().fileName(file.getAbsolutePath()).compress().autoCommitBufferSize(256).open();
-        MvstoreUMN storage = new MvstoreUMN(store, Schema.SERIALIZER, Schema.TYPES);
-        indexing = new IndexingUMN(storage, Schema.INDICES);
-        if (remote == null) {
-            syncing = null;
-            umn = indexing;
-        } else {
-            syncing = SyncingUMNKt.syncing(indexing,
-                    () -> new ProxyClient(http, new Request.Builder().url(remote.wsUrl), remote.user, remote.pass),
-                    Schema.SERIALIZER, false, false);
-            umn = syncing;
-        }
+        api = new UmnApi(file, remote == null ? null
+                : () -> new ProxyClient(http, new Request.Builder().url(remote.wsUrl), remote.user, remote.pass));
+        store = api.store;
+        umn = api.umn;
     }
 
     /**
@@ -105,7 +91,7 @@ final class Node implements Closeable {
      */
     void addItem(String categoryName, String text) {
         UUID category = category(categoryName);
-        Pair<UUID, Item> last = indexing.getIndex(Schema.ITEMS_OF_CATEGORY).findLastDoc(itemsOf(category));
+        Pair<UUID, Item> last = api.index(UmnApi.ITEMS_OF_CATEGORY).findLastDoc(itemsOf(category));
         umn.create(new Item(category, last == null ? 10f : last.getSecond().ordinal + 10f, text));
     }
 
@@ -138,7 +124,7 @@ final class Node implements Closeable {
      */
     void deleteCategory(String name) {
         UUID category = category(name);
-        for (UUID id : indexing.getIndex(Schema.ITEMS_OF_CATEGORY).findAllIDs(itemsOf(category))) {
+        for (UUID id : api.index(UmnApi.ITEMS_OF_CATEGORY).findAllIDs(itemsOf(category))) {
             umn.delete(id);
         }
         umn.delete(category);
@@ -150,10 +136,7 @@ final class Node implements Closeable {
      * @return the global log's size
      */
     long sync() throws IOException, InterruptedException {
-        if (syncing == null) {
-            throw new IllegalStateException("opened without sync");
-        }
-        syncing.getSyncer().start();
+        api.startSync();
         long deadline = System.currentTimeMillis() + TIMEOUT_MILLIS;
         while (true) {
             // in this order: an empty queue means the server appended it all, so the log size read next includes it
@@ -220,21 +203,21 @@ final class Node implements Closeable {
             if (doc instanceof Category) {
                 Category category = (Category) doc;
                 categories.add(id);
-                check(indexing.getIndex(Schema.CATEGORY_BY_NAME).findAllIDs(new For.Key<>(category.name)).contains(id),
+                check(api.index(UmnApi.CATEGORY_BY_NAME).findAllIDs(new For.Key<>(category.name)).contains(id),
                         "category " + category.name + " by name");
             } else {
                 Item item = (Item) doc;
                 items.add(id);
                 categoriesOfItems.add(item.categoryId);
-                check(indexing.getIndex(Schema.ITEMS_OF_CATEGORY).findAllIDs(new For.Key<>(new ItemKey(item.categoryId, item.ordinal))).contains(id),
+                check(api.index(UmnApi.ITEMS_OF_CATEGORY).findAllIDs(new For.Key<>(new ItemKey(item.categoryId, item.ordinal))).contains(id),
                         "item " + item.text + " in its category");
-                check(indexing.getIndex(Schema.CATEGORY_OF_TEXT).findAllIDs(new For.Key<>(item.text)).contains(item.categoryId),
+                check(api.index(UmnApi.CATEGORY_OF_TEXT).findAllIDs(new For.Key<>(item.text)).contains(item.categoryId),
                         "the category of item " + item.text);
             }
         }
-        check(indexing.getIndex(Schema.CATEGORY_BY_NAME).findAllIDs(For.Companion.all()).equals(categories), "no stale category names");
-        check(indexing.getIndex(Schema.ITEMS_OF_CATEGORY).findAllIDs(For.Companion.all()).equals(items), "no stale items");
-        check(indexing.getIndex(Schema.CATEGORY_OF_TEXT).findAllIDs(For.Companion.all()).equals(categoriesOfItems), "no stale item texts");
+        check(api.index(UmnApi.CATEGORY_BY_NAME).findAllIDs(For.Companion.all()).equals(categories), "no stale category names");
+        check(api.index(UmnApi.ITEMS_OF_CATEGORY).findAllIDs(For.Companion.all()).equals(items), "no stale items");
+        check(api.index(UmnApi.CATEGORY_OF_TEXT).findAllIDs(For.Companion.all()).equals(categoriesOfItems), "no stale item texts");
     }
 
     @Override
@@ -249,7 +232,7 @@ final class Node implements Closeable {
     }
 
     private UUID category(String name) {
-        UUID id = indexing.getIndex(Schema.CATEGORY_BY_NAME).findFirstID(new For.Key<>(name));
+        UUID id = api.index(UmnApi.CATEGORY_BY_NAME).findFirstID(new For.Key<>(name));
         if (id == null) {
             throw new IllegalArgumentException("no category " + name);
         }
@@ -257,9 +240,9 @@ final class Node implements Closeable {
     }
 
     private UUID item(String text) {
-        UUID category = indexing.getIndex(Schema.CATEGORY_OF_TEXT).findFirstID(new For.Key<>(text));
+        UUID category = api.index(UmnApi.CATEGORY_OF_TEXT).findFirstID(new For.Key<>(text));
         if (category != null) {
-            for (Pair<UUID, Item> item : SequencesKt.asIterable(indexing.getIndex(Schema.ITEMS_OF_CATEGORY).getSequenceOfDocs(itemsOf(category)))) {
+            for (Pair<UUID, Item> item : SequencesKt.asIterable(api.index(UmnApi.ITEMS_OF_CATEGORY).getSequenceOfDocs(itemsOf(category)))) {
                 if (item.getSecond().text.equals(text)) {
                     return item.getFirst();
                 }

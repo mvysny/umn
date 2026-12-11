@@ -1,8 +1,8 @@
 # Hide the wrapper stack behind one facade
 
 The owner, 2026-12-11: only UMN will ever write a layer, no app will. So stacking wrappers stops
-being the API: an app opens one `UMN` with options. Inside, the wrappers stop being wrappers too:
-the facade runs each write itself, step by step, over parts that share no interface.
+being the API: an app opens one `UMN` with options. Done in three small steps, each building green
+on its own (the owner, 2026-12-11); the bigger reshaping inside is optional, after them.
 
 ## Why
 
@@ -43,28 +43,29 @@ allows no `internal` member in an interface.
   `AnnouncingUMN`: no app's main code. `LogRecord.fromByteArray`: Aedict's tests
   (`ProductionLogReplayTest`, `Step2BuildTimingTest`, `WebReplicaOpenTest`) replay a production
   log with it, and so do `umn-compat-0.15`'s.
+- Tuned stores: Aedict's replay tests and `umn-compat-0.15`'s `Node` open their own `MVStore`
+  (`Node`: `autoCommitBufferSize(256)`, and it reads `__OUTGOING_BUFFER` and `__CURRENT_LOG_PTR`
+  raw, and writes maps of its own).
 - The serializer goes in twice: to `MvstoreUMN` and to `syncing()`.
 
-## Shape
+## The public API
 
 ```kotlin
 val umn = UMN.open(file, BoxableSerializer, DocumentTypeEnum) {
     indices(umnIndices)
     sync { createUMNProxyClient(httpClient, remote()) }
 }
-umn.index(srsUMNIndex).findAllDocs(For.Key("foo"))   // Index<String, SrsDoc, SrsDoc>
+umn.index(srsUMNIndex).findAllDocs(For.Key("foo"))   // IndexImpl<String, SrsDoc, SrsDoc>
 umn.syncer.start()                                   // throws if opened without sync
 umn.batch { … }
 ```
 
-`UMN.open(file, …)` and `UMN.inMemory(…)` follow `MvstoreUMN.open()` and `inMemory()` (`c1f8509`):
-the app no longer opens the `MVStore` itself.
-
-Public:
-
 - `UMN`, a final class taking the interface's name, so an app's `val umn: UMN` that only reads and
   writes documents keeps compiling: `create`, `find`, `get`, `exists`, `update`, `delete`,
   `getSequenceOfIDs`, `isEmpty`, `batch`, `close`; plus `index(def)` and `syncer`.
+- Opened by `UMN.open(file, …)` and `UMN.inMemory(…)`, which follow `MvstoreUMN.open()` and
+  `inMemory()` (`c1f8509`), and by `UMN.open(store: MVStore, …)` for tests and tools that tune
+  their store or read its maps raw, as `MvstoreUMN`'s constructor serves them today.
 - `syncer` and `index(def)` throw `IllegalStateException` when `open` wasn't given that sync or
   that index, naming what to pass (the owner, 2026-12-11). An app configures them once, at `open`,
   and never changes its mind, so a call for one not configured is a programming error that shows
@@ -73,62 +74,117 @@ Public:
   silence, where a misconfigured app never syncs and says nothing. Kotlin's own pairs read the
   same way: `getValue` and `first()` throw, `…OrNull` is the extra. Add a `syncerOrNull` once some
   code must branch on it, not before.
-- `IndexDef` and the index handle move top-level. `IndexingUMN.IndexImpl` is an inner class, and
-  can't stay public inside an internal `IndexingUMN`.
+- `IndexDef` and `IndexImpl` move top-level: nested in an internal `IndexingUMN`, they'd be
+  internal too. Apps write `IndexDef.simple(…)` for `IndexingUMN.IndexDef.simple(…)`.
 - Unchanged: `Syncer`, `SyncerStatus`, `GlobalLogClient`, `DocumentSerializer`,
   `TypeToClassResolver`, `For`, `CompositeKey`, `LogRecord` (its bytes are the frozen wire format;
   only `applyTo` goes internal).
 
-Internal: no layer interface (the owner, 2026-12-11). The facade holds the parts in private
-fields and spells out each write's order itself:
+## Plan
 
-```kotlin
-public fun update(id: UUID, document: Any): Unit = writeLock.withLock {
-    val old = store.get(id, Any::class)
-    val entries = indices.prepare(id, document, old)  // key getters first: one that throws writes nothing
-    store.update(id, document)
-    entries.write()
-    log?.onRecord(LogRecord.DocumentUpdated(…))       // commits unless in a batch
-}
+### Step 1: `UMN` becomes a class
 
-internal fun applyPulled(record: LogRecord): Unit = writeLock.withLock { /* the same, minus the log */ }
+The whole API break; inside `umn-core` nothing changes behaviour.
+
+- The interface is renamed to an internal `UMNLayer`; the name barely matters, as it's gone in
+  step 2. The final class `UMN` wraps the existing stack, built by its `open`.
+- Every public declaration naming the interface goes internal or changes, as Kotlin lets no public
+  signature name an internal type: `MvstoreUMN`, `IndexingUMN`, `AnnouncingUMN`, `SyncingUMN`,
+  `MutationLog` and `AckFIFOBuffer` go internal; `UMN.syncing()` becomes the builder's `sync`;
+  `UMN.batch()` a method of the facade; `facet` and `umnfacet` go; `LogRecord.applyTo` goes
+  internal. `IndexImpl`, an inner class, takes its `IndexingUMN` as an internal reference.
+- `umn-core`'s tests keep testing each layer, through `UMNLayer`: `internal` is visible to the
+  module's tests.
+- `umn-sync-tester`, `umn-kotlinx-test`, `umn-proxy-server`'s tests: through the facade.
+- `umn-compat-0.15`: `src/scenario/java` compiles against both 0.15 and HEAD, so what differs
+  moves to one adapter class, one copy in `src/old/java` against 0.15 and one in the test source
+  set against HEAD: opening the node, the index definitions (`Schema.java`), the index lookups,
+  the syncer. `Node` keeps calling `create`, `find`, `update`, `delete` on a `UMN`, the same source
+  against either. HEAD's copy opens through `UMN.open(store: MVStore, …)`, keeping the tuned store
+  and the raw map reads.
+- Docs: README's usage sections, `umn-proxy-client/README.md`'s snippet, the CHANGELOG `Breaking:`
+  line with the migration, AGENTS.md's `umn-core` module-map line, and the `D_` entry (below, "On
+  graduation").
+
+As built, awaiting the owner's review (2026-12-11):
+
+- `autoStart` is gone (`Q_autostart`'s lean): the app calls `umn.syncer.start()`.
+- `umn-sync-tester`: `WriterReaderTestBattery` takes an `openNode(options)` for its `newStorage()`.
+  `SyncTestBattery` opened a node without sync, wrapped it in sync, then dropped the wrapper, all on
+  one open store; the facade can't unwrap, so it reopens each node on a file of its own, with sync
+  and without, as an app does across restarts. Its in-memory variant goes, as an in-memory store
+  doesn't survive its close.
+- `umn-compat-0.15`'s `Golden.populated()` still calls `MvstoreUMN.create(document, id)` and
+  `findSerialized()`, internal now: Java doesn't see Kotlin's `internal`. Kept, so the golden
+  `DocumentCreated2` record comes from HEAD's own store.
+- `UMNTest` covers the facade itself: a pulled record reaching the indices, reopening a file,
+  `index()` and `syncer` throwing, and a second `UMN.open()` of an open file failing.
+
+### Step 2: direct references
+
+The internal classes stop implementing `UMNLayer` and keep their API; only the delegation changes,
+to typed references. A reference needs a type both sides agree on, and with indices optional,
+`AnnouncingUMN`'s delegate is either an `IndexingUMN` or the store. So the chain is always built
+whole:
+
+```
+MvstoreUMN ← IndexingUMN (maybe no index) ← AnnouncingUMN (maybe no listener) ← UMN
 ```
 
-- `MvstoreUMN`: a final class, no interface: the documents' map, the serializer, the utility maps,
-  `commit()`, opening and the leaked pages. `d0c07b2` folded `UtilityMaps` into it by the same
-  rule: an interface with one implementation goes.
-- `IndexingUMN` → `Indices`: builds on open, prepares a document's entry writes
-  (`prepareIndexUpdates(newDoc, oldDoc)` is that hook already), hands out the index handles; never
-  touches a document. `create`'s subtleties move to the facade with its write path: the value
-  getters need the ID the write assigns, and one that throws takes the document back out.
-- `AnnouncingUMN` goes: the facade calls `MutationLog.onRecord` itself. `SyncingUMN` goes: it only
-  carries `syncer` and the close order, which the facade holds.
-- `MutationLog` and `Syncer` take the `MvstoreUMN`, for their maps, `commit` and the initial fill,
-  and the puller takes `applyPulled`. `LogRecord.applyTo(UMN)` goes with it.
-- The chain walks (`UMN.mvstoreUMN`, `commit()`, `batch`, `facet`) go, and `delegate` with them. So does the reads'
-  forwarding, some eight methods in each wrapper: a read goes to the store.
-- `log?.` is right here: internal code branching on the configuration, the case `…OrNull` is for.
+Each constructor takes the class below it, so a wrong order no longer compiles. `Syncer` and the
+puller take the `IndexingUMN`. The facade holds a typed `AnnouncingUMN` and never branches on its
+configuration. The chain walks (`UMN.mvstoreUMN`, `commit()`, `batch`) become references, and
+`delegate` goes.
 
-Why not keep the layers as decorators behind an internal interface, the smaller change: with the
-order fixed, the interface's one job left would be encoding that order by nesting, implicitly, the
-very thing that made indices-over-sync a silent bug. Applying a pulled record would stay "apply to
-whatever sits below `AnnouncingUMN`" rather than a method of its own. And each layer takes its own
-lock or none: today `IndexingUMN` releases its lock before `AnnouncingUMN` appends the record, so
-two threads writing one document may log in the other order than they stored it. A node replaying
-its own records heals that; one lock over the whole write never lets it happen. Read from the
-code, not reproduced.
+- Opening without indices clears the store's `INDEX2_` maps, as `IndexingUMN(store, emptySet())`
+  does today. A fix for an app that stopped using indices, whose maps stay for good today; a
+  rebuild on the next open for an app whose tool opened its store without them.
+- A write without indices takes the index lock and reads the old document; step 3 skips both.
+- `GenericUmnTestBattery` and the per-layer batteries run against `UMNLayer`; once nothing
+  implements it, they run against the facade's four configurations (the store alone, indexed,
+  synced, both): system tests of what the apps open. The index build, `CompositeKey`,
+  `MutationLog` and `AckFIFOBuffer` keep tests of their own.
 
-When an internal interface earns its place: full-text search (`full-text-search.md`). Then two
-kinds of derived state each need "prepare the entries for (id, new, old)" and "build on open": a
-narrow hook, not a document store's interface.
+### Step 3: what nobody calls goes
 
-What becomes structural rather than a rule:
+Once the facade reads from the store: the reads each wrapper forwards, the `typeToClassResolver`
+forwarding, the `close()` chain (the facade closes the syncer, then the store), `findSerialized`
+from the public API. And the shortcut for an empty index set.
 
-- "Mutate through the outermost wrapper only": there is no wrapper; a write goes through the
-  facade's methods, and nothing else holds the store.
-- The order: each write method spells it out, the pulled record's included.
-- "One `Syncer` per UMN storage": one per facade, yes; two facades over one file, see
-  `Q_one_store_one_facade`.
+### Later, optional, each a small step of its own
+
+- **The lock gap.** `IndexingUMN` releases its lock before `AnnouncingUMN` appends the record, so
+  two threads writing one document may log in the other order than they stored it. A node
+  replaying its own records heals that. After step 2, `AnnouncingUMN` holds a typed
+  `IndexingUMN` and can run the write and the append under its lock, which is reentrant. Read
+  from the code, not reproduced.
+- **Naming the store for its job.** `MvstoreUMN` is no `UMN` after step 2. Its core is the node's
+  one `MVStore`: the commit a document, its index entries and its outgoing record share
+  (`R_mvstore_store_per_map`), and the disk format `D_frozen_0_15_formats` freezes (map names, the
+  `__` prefix, the encodings, opening older files). The documents' map is one map in it, the one
+  that syncs. So `NodeStore`, the docs' own word ("a node's store", `D_node_auto_compaction`), and
+  a `DocumentMap` beside `UtilityMap` for `ROOT2`, the type-tagged serialization and the document
+  operations. Why not `DocumentStore`: it names the smallest of its three jobs, and hides the one
+  that matters; whoever needs node-local state might open a second `MVStore`, outside the commit.
+- **The facade runs each write itself**, `AnnouncingUMN` folded in:
+
+  ```kotlin
+  public fun update(id: UUID, document: Any): Unit = writeLock.withLock {
+      val old = store.get(id, Any::class)
+      val entries = indices.prepare(id, document, old)  // key getters first: one that throws writes nothing
+      store.update(id, document)
+      entries.write()
+      log?.onRecord(LogRecord.DocumentUpdated(…))       // commits unless in a batch
+  }
+  ```
+
+  `IndexingUMN` becomes `Indices`, preparing a document's entry writes
+  (`prepareIndexUpdates(newDoc, oldDoc)` is that hook already), with `create`'s subtleties moving
+  to the facade: the value getters need the ID the write assigns, and one that throws takes the
+  document back out. Worth it only if steps 1–3 leave the write path hard to follow.
+- **When an internal interface earns its place:** full-text search. Then two kinds of derived
+  state each need "prepare the entries for (id, new, old)" and "build on open": a narrow hook,
+  not a document store's interface.
 
 ## Open questions
 
@@ -136,49 +192,36 @@ What becomes structural rather than a rule:
   `sync`. Throw? Keep the announcing layer and log changes with no `Syncer`, so the README's
   "never remove `.syncing`" trap goes, but an app that dropped sync for good grows its buffer for
   good? Log an ERROR? Maybe an explicit "forget sync" for that last case.
-- `Q_one_store_one_facade`: once the facade opens the file itself, does H2's file lock already fail
-  a second `UMN.open` of the same file within one JVM, not only from another process? Check. If so,
-  only a public constructor taking an `MVStore` (`MvstoreUMN`'s, "for tests and tools") still lets
-  two syncers share a store; keep such an entry point for tools, or internal?
-- `Q_autostart`: keep `autoStart`? Aedict passes `false`, the README `true`. Lean drop:
-  `umn.syncer.start()` is one line.
-- `Q_names`: `MvstoreUMN` once it's no `UMN` (`Store`? `DocumentStore`?), `Indices`, and the index
-  handle (`Index`?).
+- `Q_one_store_one_facade`: `UMN.open(store: MVStore, …)` lets two facades share a store, and so
+  two syncers. Guard it (an identity set of the stores open, the second open throwing), or only
+  document it on that entry, as step 1 does? `UMN.open(file)` can't: H2's file lock fails a second
+  open of one file within one JVM too (`UMNTest`).
 - `Q_break_or_deprecate`: one release with the old API deprecated beside the new one, or a clean
   break? The consumers are the two Aedict apps, and `D_frozen_0_15_formats` lets the API change
   freely. Lean clean break.
 
-## Work
+## Aedict, once released
 
-- `umn-core`: the above. `GenericUmnTestBattery` runs against the facade's four configurations
-  (the store alone, indexed, synced, both) rather than against each wrapper: system tests of what
-  the apps open. The index build, `CompositeKey`, `MutationLog` and `AckFIFOBuffer` keep tests of
-  their own; `internal` is visible to the module's tests.
-- `umn-sync-tester`: the batteries open nodes through the facade; `facet` goes (`SyncTestBattery`).
-- `umn-compat-0.15`: HEAD's node assembly.
-- `umn-kotlinx-test`, `umn-proxy-server`'s `UMNProxyServerTest`: check what they assemble.
-- README: the indexing and sync sections (wrapping, `facet`, "never call the `MvstoreUMN` once
-  wrapped"); `umn-proxy-client/README.md`'s sync snippet.
-- Aedict: `UMNUtils.kt`, `SrsUMN`, `RecentlyViewedUMN`, `Synchronizer.kt`, `aedict-web`'s
-  `UserData`; Reader's `DB.kt` and `TextAnalysisWithMeta.kt`; their tests.
+`UMNUtils.kt`, `SrsUMN`, `RecentlyViewedUMN`, `Synchronizer.kt`, `aedict-web`'s `UserData`;
+Reader's `DB.kt` and `TextAnalysisWithMeta.kt`; their tests.
 
 ## On graduation
 
-- A `D_` entry, say `D_one_facade`: why one facade over a public stack (the order trap, the closed
-  set), and the roads not taken: the public stack as it was; the wrappers kept behind an internal
-  interface, their order still implicit in the nesting; a fat `UMN` carrying sync's and the
-  indices' methods itself, one type mixing three concerns; a nullable `syncer`, its reasons
-  above; and `open` returning a second type whose `syncer` is never null, a second public type
-  bought for what a throwing getter gives on the first run.
+Each step moves into the durable docs what it makes true; the file goes once step 3 lands, the
+optional steps moving to an idea file of their own if still wanted.
+
+- A `D_` entry with step 1, say `D_one_facade`: why one facade over a public stack (the order
+  trap, the closed set), and the roads not taken: the public stack as it was; a fat `UMN`
+  carrying sync's and the indices' methods itself, one type mixing three concerns; a nullable
+  `syncer`, its reasons above; and `open` returning a second type whose `syncer` is never null, a
+  second public type bought for what a throwing getter gives on the first run.
 - AGENTS.md: the "dumb core" promise's "every other capability is a wrapper around it" becomes a
   layer behind the facade; the invariants "Mutate through the outermost wrapper only" and "One
   `Syncer` per UMN storage" go wherever the facade made them structural; the `umn-core`
   module-map line.
 - `D_store_owns_utility_maps`: its cost clause, a wrapper outside `umn-core` reporting its
-  `delegate`, goes.
-- `IndexingUMN`'s KDoc: the paragraph on its `delegate` chain goes; what's about a write's order
-  (not atomic across a kill, the lock held over the whole write) moves to the facade's write path.
+  `delegate`, goes with step 2.
+- `IndexingUMN`'s KDoc on its `delegate` chain goes with step 2.
 - `{IndexingUMN}` cites in `design/decisions.md` (`D_own_sync_engine`, `D_build_index_on_open`,
-  `D_store_owns_utility_maps`) follow its rename. The tripwire checks no `{Symbol}`, so nothing
+  `D_store_owns_utility_maps`) follow any rename. The tripwire checks no `{Symbol}`, so nothing
   catches a stale one.
-- CHANGELOG: a `Breaking:` line with the migration.

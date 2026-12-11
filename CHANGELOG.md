@@ -6,33 +6,44 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 
 ## 0.20 — unreleased
 
-- `IndexingUMN` runs an index's `valueIdGetter` before writing the document, as it runs the
+- UMN runs an index's `valueIdGetter` before writing the document, as it runs the
   `keyGetter`, so a getter that throws writes nothing. 0.19 and earlier ran it after the write: one
   that threw left the document written and the indices before it updated, and a sync record
   stalled on it, applying once the app was fixed, left that index stale for good.
   `create(document)`, whose ID comes from the write, takes the document back out.
-- `IndexingUMN` clears every index no longer passed, also one a store 0.17 or older last opened.
+- UMN clears every index no longer passed, also one a store 0.17 or older last opened.
   0.18 and 0.19 cleared only an index they had built: an index renamed at a store's first open on
   0.18 or later kept its old entries in the file for good, never read. The next open clears them.
-- `MvstoreUMN.open(file, serializer, typeToClassResolver)` opens a node's store as UMN needs it: it
-  drops the pages old H2s leaked into the file, then opens it compressed, with H2's defaults. The
-  constructor taking an `MVStore` is for tests and tools now.
-- `MvstoreUMN` logs an ERROR on every open of a store UMN 0.8 wrote, whose documents stay unread in
+- `UMN.open(file, serializer, typeToClassResolver)` opens a node's store as UMN needs it: it
+  drops the pages old H2s leaked into the file, then opens it compressed, with H2's defaults.
+  `UMN.open(store: MVStore, …)` is for tests and tools.
+- `UMN.open()` logs an ERROR on every open of a store UMN 0.8 wrote, whose documents stay unread in
   its `ROOT` map, so an app no longer checks for that map itself.
 - `Syncer.pendingChanges` and `Syncer.pulledRecords` tell how far the sync has got: the changes
   made here that the global log hasn't confirmed, and the global log's records applied here. They
   replace reading the `OUTGOING_BUFFER` and `CURRENT_LOG_PTR` maps.
+- **Breaking:** an app opens one `UMN`, now a class, with the indices and the sync it keeps:
+  `UMN.open(file, serializer, typeToClassResolver) { indices(…); sync { … } }`, or `UMN.inMemory(…)`.
+  The wrappers an app stacked, `MvstoreUMN`, `IndexingUMN`, `SyncingUMN` and `AnnouncingUMN`, are
+  internal, as are `MutationLog`, `AckFIFOBuffer`, `LogRecord.applyTo()` and `facet()`. A stack in
+  the wrong order compiled and failed silently: indices over sync never indexed what other nodes
+  sent. Migration: `IndexingUMN(MvstoreUMN.open(file, s, r), indices).syncing({ client() }, s)`
+  becomes `UMN.open(file, s, r) { indices(indices); sync { client() } }`, then
+  `umn.syncer.start()`, as `autoStart` is gone; `umn.facet<IndexingUMN>().getIndex(def)` and
+  `indexingUMN.getIndex(def)` become `umn.index(def)`, `syncingUMN.syncer` becomes `umn.syncer`, and
+  `IndexingUMN.IndexDef` and `IndexingUMN.IndexImpl` become `IndexDef` and `IndexImpl`. `batch` is
+  a method of `UMN`: drop the `com.gitlab.mvysny.umn.sync.batch` import. `index()` throws for an
+  index `open()` wasn't given, `syncer` when it wasn't given a sync.
 - **Breaking:** `MvstoreUMN.dropLeakedPages()` is gone, as `open()` drops the leaked pages itself.
-  Migration: open the store with `open()`. A call on another MVStore file just goes: its first
+  Migration: open the store with `UMN.open()`. A call on another MVStore file just goes: its first
   call, under 0.19, marked the file checked.
 - **Breaking:** utility maps are UMN's own: `UMN.openUtilityMap()` and `dropUtilityMap()` left the
   public API, and with them H2's `DataType`, as did `MvstoreUtilityMap`. UMN migrates its maps
-  itself: `IndexingUMN` drops the map of every index it isn't passed. Migration: delete a
-  `dropUtilityMap("INDEX2_…")` call; keep an app's own node-local map in a store of its own. A `UMN` implemented outside this library drops the overrides, and
-  `IndexingUMN` and the sync need its `delegate` chain to end in an `MvstoreUMN`.
+  itself: it drops the map of every index it isn't passed. Migration: delete a
+  `dropUtilityMap("INDEX2_…")` call; keep an app's own node-local map in a store of its own.
 - **Breaking:** `InMemoryUMN` and `InMemoryUtilityMap`, deprecated since 0.18, are gone.
   Migration: replace `InMemoryUMN(resolver, serializer)` with
-  `MvstoreUMN.inMemory(serializer, resolver)`, as 0.19's IDE quick-fix does.
+  `UMN.inMemory(serializer, resolver)`.
 - **Breaking:** needs Android 7.0 (API 24); 0.16 to 0.19 ran on 5.1 (API 22). Migration:
   `minSdk = 24` or higher.
 - **Breaking:** the `updateIfPresent()` extensions of `MVMap` and `ConcurrentHashMap` are gone, as

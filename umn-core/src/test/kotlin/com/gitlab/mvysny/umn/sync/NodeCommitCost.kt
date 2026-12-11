@@ -30,9 +30,9 @@ import kotlin.random.Random
 object NodeCommitCost {
     data class Note(val category: String, val position: Int, val text: String) : Serializable
 
-    private val byCategory = IndexingUMN.IndexDef.simple<CompositeKey, Note>("category",
+    private val byCategory = IndexDef.simple<CompositeKey, Note>("category",
         { setOf(CompositeKey.of(it.category, it.position)) }, Note::class)
-    private val byWord = IndexingUMN.IndexDef.simple<CompositeKey, Note>("word",
+    private val byWord = IndexDef.simple<CompositeKey, Note>("word",
         { note -> note.text.split(' ').take(2).map { CompositeKey.of(it, note.category) }.toSet() }, Note::class)
 
     @JvmStatic fun main(args: Array<String>) {

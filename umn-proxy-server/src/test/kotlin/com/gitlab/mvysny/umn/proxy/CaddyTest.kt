@@ -1,13 +1,11 @@
 package com.gitlab.mvysny.umn.proxy
 
 import com.gitlab.mvysny.umn.core.AutoTypeResolver
-import com.gitlab.mvysny.umn.core.MvstoreUMN
 import com.gitlab.mvysny.umn.core.JavaDocumentSerializer
+import com.gitlab.mvysny.umn.core.UMN
 import com.gitlab.mvysny.umn.proxyclient.ProxyClient
 import com.gitlab.mvysny.umn.proxyclient.destroy
 import com.gitlab.mvysny.umn.sync.SyncerStatus
-import com.gitlab.mvysny.umn.sync.SyncingUMN
-import com.gitlab.mvysny.umn.sync.syncing
 import com.gitlab.mvysny.umn.sync.tester.expectAsync
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -116,8 +114,9 @@ class CaddyTest {
     class Node(caddy: Caddy, user: String) : Closeable {
         private val http = caddy.httpClient()
         val statuses = CopyOnWriteArrayList<SyncerStatus>()
-        val umn: SyncingUMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
-            .syncing({ ProxyClient(http, Request.Builder().url("wss://localhost:${caddy.port}"), user, "example") }, JavaDocumentSerializer)
+        val umn: UMN = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver) {
+            sync { ProxyClient(http, Request.Builder().url("wss://localhost:${caddy.port}"), user, "example") }
+        }
 
         init {
             umn.syncer.setStatusListener { statuses.add(it) }

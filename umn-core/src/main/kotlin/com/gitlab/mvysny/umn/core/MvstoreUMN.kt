@@ -59,27 +59,18 @@ public object JavaDocumentSerializer : DocumentSerializer {
 }
 
 /**
- * Stores documents into H2 MVStore. Warning: [serializer] is used every time when a document is stored or retrieved!
- * An app opens its store with [open]:
- *
- * ```
- * val umn: UMN = IndexingUMN(MvstoreUMN.open(dbfile, serializer, resolver), indices)
- * ```
+ * Stores documents into H2 MVStore, the bottom of the [UMN] facade's stack. Warning: [serializer] is used every time when a
+ * document is stored or retrieved!
  *
  * Thread-safe.
  *
  * Supports all [Serializable]/[Externalizable] keys; for more info please consult the documentation for H2 MV Store.
  *
- * A store UMN 0.8 wrote opens empty: its untyped documents stay unread in the `ROOT` map, and every open logs an ERROR.
- *
- * @property store the underlying store to use, closed when this UMN is closed.
- * @constructor Internal: for tests and tools that open the store their own way, say read-only, in memory or with tuned
- * timers. It skips what [open] does before the store opens; a store opened here keeps the default `autoCompactFillRate`,
- * or its file only grows (`D_node_auto_compaction`).
+ * @property store closed when this UMN is closed.
  */
-public class MvstoreUMN(private val store: MVStore, private val serializer: DocumentSerializer,
-                 override val typeToClassResolver: TypeToClassResolver) : UMN {
-    override val delegate: UMN?
+internal class MvstoreUMN(private val store: MVStore, private val serializer: DocumentSerializer,
+                 override val typeToClassResolver: TypeToClassResolver) : UMNLayer {
+    override val delegate: UMNLayer?
         get() = null
 
     override fun create(document: Any, id: UUID): Boolean
@@ -150,7 +141,7 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
 
     /**
      * Opens the utility map [name], creating it if there's none: a node-local map, never synced, where UMN's wrappers keep
-     * their state. A wrapper opens its own through its [delegate][UMN.delegate] chain:
+     * their state. A wrapper opens its own through its [delegate][UMNLayer.delegate] chain:
      *
      * ```
      * private val indexState: UtilityMap<String, Boolean> = delegate.mvstoreUMN.openUtilityMap("INDEX_STATE")
@@ -203,32 +194,17 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
 
     override fun isEmpty(): Boolean = map.isEmpty()
 
-    public companion object {
+    companion object {
         /**
-         * An MVStore held in memory only, gone once closed: for tests, and for anything that needs no file. It
-         * serializes documents and keys and orders keys exactly as a file-backed store does, so a document or an
-         * index key that doesn't serialize fails here, not first in production.
+         * The store [UMN.inMemory] opens.
          */
-        public fun inMemory(serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver): MvstoreUMN =
+        fun inMemory(serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver): MvstoreUMN =
             MvstoreUMN(MVStore.open(null), serializer, typeToClassResolver)
 
         /**
-         * Opens the node's store in [file], creating it if there's none: compressed, with H2's defaults, which keep the
-         * file small (`D_node_auto_compaction`).
-         *
-         * First rewrites the file into a copy without the pages H2 1.4.197 and 1.4.198 leaked into it, if it has any
-         * (`D_drop_leaked_pages`). A leaked page keeps its chunk in the file for good, and keeps 1.4.200's background
-         * writer rewriting the store for as long as it is open (`R_mvstore_197_meta_leak`). The first open of a file
-         * walks every map's tree, and copies the file only if a page leaked; it then marks the file checked, so every
-         * later open only reads that mark. On a desktop's cold start: 0.1 s for a clean file, 0.3–1 s for a copy of up
-         * to 18 MB of live data, then a few ms; a phone takes several times that. A failed copy, or too little disk for
-         * one, is logged and leaves the file as it was; a kill leaves the old file or the new one, whole.
-         *
-         * Blocks the calling thread.
-         *
-         * @throws IllegalStateException if H2 can't open the file, say another process holds its lock.
+         * The store [UMN.open] opens in [file].
          */
-        public fun open(file: File, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver): MvstoreUMN {
+        fun open(file: File, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver): MvstoreUMN {
             LeakedPages.drop(file)
             return MvstoreUMN(MVStore.Builder().compress().fileName(file.path).open(), serializer, typeToClassResolver)
         }
@@ -243,16 +219,16 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
  * be stored without an earlier one, to another map, goes after this call: MVStore alone stores map by map, and may keep the
  * later write and lose the earlier (`R_mvstore_store_per_map`).
  */
-internal fun UMN.commit() {
+internal fun UMNLayer.commit() {
     generateSequence(this) { it.delegate }.filterIsInstance<MvstoreUMN>().firstOrNull()?.commit()
 }
 
 /**
- * The [MvstoreUMN] at the end of this [delegate][UMN.delegate] chain, which keeps the utility maps.
+ * The [MvstoreUMN] at the end of this [delegate][UMNLayer.delegate] chain, which keeps the utility maps.
  *
  * @throws IllegalStateException if the chain ends in another store.
  */
-internal val UMN.mvstoreUMN: MvstoreUMN
+internal val UMNLayer.mvstoreUMN: MvstoreUMN
     get() {
         val store = generateSequence(this) { it.delegate }.last()
         check(store is MvstoreUMN) { "$store keeps no utility maps: end the UMN chain in an MvstoreUMN" }

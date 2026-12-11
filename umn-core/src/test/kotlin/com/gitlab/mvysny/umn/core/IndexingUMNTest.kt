@@ -14,12 +14,12 @@ abstract class IndexingUmnTestBattery {
     /**
      * Returns a new empty storage; every test wraps its own in an [IndexingUMN].
      */
-    abstract fun newStorage(): UMN
+    internal abstract fun newStorage(): UMNLayer
 
-    private val idxIdentity = IndexingUMN.IndexDef.simple<String, String>("identity", { doc -> setOf(doc) }, String::class)
-    private val idxLength = IndexingUMN.IndexDef.simple<Int, String>("length", { doc -> setOf(doc.length) }, String::class)
-    private val idxToLong = IndexingUMN.IndexDef.simple<Long, String>("toLong", { doc -> setOf(doc.toLong()) }, String::class)
-    private val indices: Set<IndexingUMN.IndexDef<*, *, *>> = setOf(idxIdentity, idxLength)
+    private val idxIdentity = IndexDef.simple<String, String>("identity", { doc -> setOf(doc) }, String::class)
+    private val idxLength = IndexDef.simple<Int, String>("length", { doc -> setOf(doc.length) }, String::class)
+    private val idxToLong = IndexDef.simple<Long, String>("toLong", { doc -> setOf(doc.toLong()) }, String::class)
+    private val indices: Set<IndexDef<*, *, *>> = setOf(idxIdentity, idxLength)
 
     @Nested inner class FindFirstDoc {
         @Nested inner class ForKey {
@@ -255,7 +255,7 @@ abstract class IndexingUmnTestBattery {
 
     @Nested inner class ForPrefix {
         // a document's category is its first letter, its position its length
-        private val idxCategory = IndexingUMN.IndexDef.simple<CompositeKey, String>("category",
+        private val idxCategory = IndexDef.simple<CompositeKey, String>("category",
             { doc -> setOf(CompositeKey.of(doc.take(1), doc.length)) }, String::class)
         private val umn = IndexingUMN(newStorage(), setOf(idxCategory))
         private val index get() = umn.getIndex(idxCategory)
@@ -382,7 +382,7 @@ abstract class IndexingUmnTestBattery {
         }
 
         @Test fun `multiple values mapping to a Long key`() {
-            val umn = IndexingUMN(newStorage(), setOf(IndexingUMN.IndexDef.simple("toLong", { doc -> setOf(doc.toLong() / 3) }, String::class)))
+            val umn = IndexingUMN(newStorage(), setOf(IndexDef.simple("toLong", { doc -> setOf(doc.toLong() / 3) }, String::class)))
             (0..1000).forEach { umn.create(it.toString()) }
             expect(listOf("48", "49", "50", "51", "52", "53", "54", "55", "56")) { umn.getIndex(idxToLong).findAllDocsPaged(For.KeyRange(16L..18L)).values.sorted() }
             expect(listOf()) { umn.getIndex(idxToLong).findAllDocsPaged(For.KeyRange(1000L..2000L)).values.toList() }
@@ -390,7 +390,7 @@ abstract class IndexingUmnTestBattery {
         }
 
         @Test fun `using CKey`() {
-            val idx = IndexingUMN.IndexDef.simple("index", { doc -> setOf(doc) }, CKey::class)
+            val idx = IndexDef.simple("index", { doc -> setOf(doc) }, CKey::class)
             val umn = IndexingUMN(newStorage(), setOf(idx))
 
             (0..1000).forEach { umn.create(CKey("foo", it.toFloat())) }
@@ -424,7 +424,7 @@ abstract class IndexingUmnTestBattery {
         }
 
         @Test fun `multiple values mapping to a Long key`() {
-            val umn = IndexingUMN(newStorage(), setOf(IndexingUMN.IndexDef.simple("toLong", { doc -> setOf(doc.toLong() / 3) }, String::class)))
+            val umn = IndexingUMN(newStorage(), setOf(IndexDef.simple("toLong", { doc -> setOf(doc.toLong() / 3) }, String::class)))
             val ids: List<UUID> = (0..1000).map { umn.create(it.toString()) }
             expect(ids.subList(48, 57).toSet()) { umn.getIndex(idxToLong).findAllIDsPaged(For.KeyRange(16L..18L)).toSet() }
             expect(listOf()) { umn.getIndex(idxToLong).findAllIDsPaged(For.KeyRange(1000L..2000L)).toList() }
@@ -432,7 +432,7 @@ abstract class IndexingUmnTestBattery {
         }
 
         @Test fun `using CKey`() {
-            val idx = IndexingUMN.IndexDef.simple("index", { doc -> setOf(doc) }, CKey::class)
+            val idx = IndexDef.simple("index", { doc -> setOf(doc) }, CKey::class)
             val umn = IndexingUMN(newStorage(), setOf(idx))
 
             (0..1000).forEach { umn.create(CKey("foo", it.toFloat())) }
@@ -659,7 +659,7 @@ abstract class IndexingUmnTestBattery {
     }
 
     @Nested inner class ThrowingKeyGetter {
-        private val idxThrowing = IndexingUMN.IndexDef.simple<String, String>("throwing",
+        private val idxThrowing = IndexDef.simple<String, String>("throwing",
             { doc -> if (doc.startsWith("bad")) throw RuntimeException("simulated") else setOf(doc) }, String::class)
         private val storage = newStorage()
         private val umn = IndexingUMN(storage, setOf(idxIdentity, idxThrowing))
@@ -693,7 +693,7 @@ abstract class IndexingUmnTestBattery {
      * [idxIdentity] comes first, so a write that ran the value ID getters only after it would have updated that index already.
      */
     @Nested inner class ThrowingValueIdGetter {
-        private val idxThrowing = IndexingUMN.IndexDef<String, String, String>("throwing", { doc -> setOf(doc) }, String::class,
+        private val idxThrowing = IndexDef<String, String, String>("throwing", { doc -> setOf(doc) }, String::class,
             String::class, { id, doc -> if (doc.startsWith("bad")) throw RuntimeException("simulated") else id })
         private val storage = newStorage()
         private val umn = IndexingUMN(storage, setOf(idxIdentity, idxThrowing))
@@ -729,7 +729,7 @@ abstract class IndexingUmnTestBattery {
         private fun indexStore(name: String): UtilityMap<String, Array<UUID>> =
             storage.mvstoreUMN.openUtilityMap("INDEX2_$name", CompositeKeyDataType())
 
-        private fun IndexingUMN.ids(index: IndexingUMN.IndexDef<String, String, String>, key: String): Set<UUID> =
+        private fun IndexingUMN.ids(index: IndexDef<String, String, String>, key: String): Set<UUID> =
             getIndex(index).findAllIDs(For.Key(key))
 
         @Test fun `a new index fills from the stored documents`() {
@@ -742,7 +742,7 @@ abstract class IndexingUmnTestBattery {
 
         @Test fun `a built index isn't walked again`() {
             var calls = 0
-            val idxCounting = IndexingUMN.IndexDef.simple<String, String>("counting", { calls++; setOf(it) }, String::class)
+            val idxCounting = IndexDef.simple<String, String>("counting", { calls++; setOf(it) }, String::class)
             IndexingUMN(storage, setOf(idxIdentity)).create("a")
             IndexingUMN(storage, setOf(idxCounting))
             expect(1) { calls }
@@ -773,7 +773,7 @@ abstract class IndexingUmnTestBattery {
         }
 
         @Test fun `a document whose keys fail is skipped`() {
-            val idxThrowing = IndexingUMN.IndexDef.simple<String, String>("throwing",
+            val idxThrowing = IndexDef.simple<String, String>("throwing",
                 { doc -> if (doc.startsWith("bad")) throw RuntimeException("simulated") else setOf(doc) }, String::class)
             val good = IndexingUMN(storage, setOf(idxIdentity)).run { create("bad"); create("good") }
             val umn = IndexingUMN(storage, setOf(idxIdentity, idxThrowing))
@@ -811,14 +811,14 @@ abstract class IndexingUmnTestBattery {
 
         @Test fun `builds the entries that indexing on create writes, for every key type`() {
             val parent = UUID.randomUUID()
-            val string = IndexingUMN.IndexDef.simple<String, String>("string", { setOf(it) }, String::class)
-            val long = IndexingUMN.IndexDef.simple<Long, String>("long", { setOf(it.length % 3L) }, String::class)
-            val composite = IndexingUMN.IndexDef.simple<CompositeKey, String>("composite",
+            val string = IndexDef.simple<String, String>("string", { setOf(it) }, String::class)
+            val long = IndexDef.simple<Long, String>("long", { setOf(it.length % 3L) }, String::class)
+            val composite = IndexDef.simple<CompositeKey, String>("composite",
                 { setOf(CompositeKey.of(it.take(1), it.length)) }, String::class)
-            val serialized = IndexingUMN.IndexDef.simple<CKey, String>("serialized",
+            val serialized = IndexDef.simple<CKey, String>("serialized",
                 { setOf(CKey(it.take(1), it.length.toFloat())) }, String::class)
             // every document of a letter keyed to one value ID: a build must list it once
-            val toParent = IndexingUMN.IndexDef<String, String, String>("parent", { setOf(it.take(1)) }, String::class,
+            val toParent = IndexDef<String, String, String>("parent", { setOf(it.take(1)) }, String::class,
                 String::class) { _, _ -> parent }
             val defs = setOf(string, long, composite, serialized, toParent)
             val created = IndexingUMN(storage, defs)
@@ -834,7 +834,7 @@ abstract class IndexingUmnTestBattery {
         }
 
         /** Every key in the index's order, with its value IDs sorted, duplicates kept. */
-        private fun <K : Comparable<K>> IndexingUMN.entries(def: IndexingUMN.IndexDef<K, String, *>): List<Pair<K, List<UUID>>> {
+        private fun <K : Comparable<K>> IndexingUMN.entries(def: IndexDef<K, String, *>): List<Pair<K, List<UUID>>> {
             val index = getIndex<K, String, Any>(def.name)
             return index.keySequence(For.all()).map { it to index.getSequenceOfIDs(For.Key(it)).toList().sorted() }.toList()
         }
@@ -842,7 +842,7 @@ abstract class IndexingUmnTestBattery {
         @Test fun `fills an index keyed to another document`() {
             data class Parent(val name: String) : Serializable
             data class Child(val name: String, val parentId: UUID) : Serializable
-            val idxParent = IndexingUMN.IndexDef<String, Child, Parent>("quick_parent_lookup",
+            val idxParent = IndexDef<String, Child, Parent>("quick_parent_lookup",
                 { doc -> setOf(doc.name) }, Child::class, Parent::class, { _, doc -> doc.parentId })
             val parent = IndexingUMN(storage, setOf()).run { create(Parent("p")).also { create(Child("c", it)) } }
             val umn = IndexingUMN(storage, setOf(idxParent))
@@ -857,7 +857,7 @@ abstract class IndexingUmnTestBattery {
             data class Parent(val name: String) : Serializable
             data class Child(val name: String, val parentId: UUID) : Serializable
 
-            val idxParent = IndexingUMN.IndexDef<String, Child, Parent>("quick_parent_lookup",
+            val idxParent = IndexDef<String, Child, Parent>("quick_parent_lookup",
                 { doc -> setOf(doc.name) }, Child::class, Parent::class, { _, doc -> doc.parentId })
             val umn = IndexingUMN(newStorage(), setOf(idxParent))
             val parentIDs = listOf("a", "b", "c").map { umn.create(Parent(it)) }
@@ -895,7 +895,7 @@ abstract class IndexingUmnTestBattery {
             data class Parent(val name: String) : Serializable
             data class Child(val name: String, val parentId: UUID) : Serializable
 
-            val idxParent = IndexingUMN.IndexDef<String, Child, Parent>("quick_parent_lookup",
+            val idxParent = IndexDef<String, Child, Parent>("quick_parent_lookup",
                 { doc -> setOf(doc.name) }, Child::class, Parent::class, { _, doc -> doc.parentId })
 
             // all indices expect Child. Let's feed them Long, they should ignore it.
@@ -921,11 +921,11 @@ data class CKey(val category: String, val ordering: Float) : Serializable, Compa
  */
 class IndexingUMNTest {
     @Test fun `IndexDef is identified by its name`() {
-        val idx = IndexingUMN.IndexDef.simple<String, String>("identity", { setOf(it) }, String::class)
-        val sameName = IndexingUMN.IndexDef.simple<Int, String>("identity", { setOf(it.length) }, String::class)
+        val idx = IndexDef.simple<String, String>("identity", { setOf(it) }, String::class)
+        val sameName = IndexDef.simple<Int, String>("identity", { setOf(it.length) }, String::class)
         expect(true) { idx == sameName }
         expect(idx.hashCode()) { sameName.hashCode() }
-        expect(false) { idx == IndexingUMN.IndexDef.simple<String, String>("other", { setOf(it) }, String::class) }
+        expect(false) { idx == IndexDef.simple<String, String>("other", { setOf(it) }, String::class) }
         expect(false) { idx.equals("identity") }
         expect("IndexDef(name='identity')") { idx.toString() }
     }
@@ -933,14 +933,14 @@ class IndexingUMNTest {
     // doesn't test the indexing capabilities per se; it tests whether the IndexingUMN still behaves as a proper UMN storage.
     @Nested inner class BasicTests {
         @Nested inner class InMemory : GenericUmnTestBattery() {
-            override fun newUmn(): UMN {
-                val indices = setOf(IndexingUMN.IndexDef.simple("identityHashCode", { doc -> setOf(System.identityHashCode(doc)) }, Any::class))
+            override fun newUmn(): UMNLayer {
+                val indices = setOf(IndexDef.simple("identityHashCode", { doc -> setOf(System.identityHashCode(doc)) }, Any::class))
                 return IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), indices)
             }
         }
         @Nested inner class OnMvstore : GenericUmnTestBattery() {
-            override fun newUmn(): UMN {
-                val indices = setOf(IndexingUMN.IndexDef.simple("identityHashCode", { doc -> setOf(System.identityHashCode(doc)) }, Any::class))
+            override fun newUmn(): UMNLayer {
+                val indices = setOf(IndexDef.simple("identityHashCode", { doc -> setOf(System.identityHashCode(doc)) }, Any::class))
                 val mvstore = createMvstoreUMN()
                 return IndexingUMN(mvstore, indices)
             }
@@ -950,10 +950,10 @@ class IndexingUMNTest {
     // tests the indexing capabilities of the IndexingUMN
     @Nested inner class IndexTests {
         @Nested inner class InMemory : IndexingUmnTestBattery() {
-            override fun newStorage(): UMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+            override fun newStorage(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
         }
         @Nested inner class OnMvstore : IndexingUmnTestBattery() {
-            override fun newStorage(): UMN = createMvstoreUMN()
+            override fun newStorage(): UMNLayer = createMvstoreUMN()
         }
     }
 }

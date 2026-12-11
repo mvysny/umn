@@ -13,7 +13,7 @@ import kotlin.test.expect
  *
  * ```
  * @Nested inner class InMemory : GenericUmnTestBattery() {
- *     override fun newUmn(): UMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+ *     override fun newUmn(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
  * }
  * ```
  *
@@ -24,9 +24,9 @@ abstract class GenericUmnTestBattery {
     /**
      * Returns a new empty storage.
      */
-    abstract fun newUmn(): UMN
+    internal abstract fun newUmn(): UMNLayer
 
-    private lateinit var umn: UMN
+    private lateinit var umn: UMNLayer
     @BeforeEach fun createUmn() { umn = newUmn() }
     @AfterEach fun closeUmn() { umn.close() }
 

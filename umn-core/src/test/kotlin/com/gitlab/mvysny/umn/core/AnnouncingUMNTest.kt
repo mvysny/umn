@@ -15,7 +15,7 @@ import kotlin.test.expect
  * @param forceRepopulate DANGEROUS: if true, the [fifolog] will be cleared out and repopulated from the database. This is helpful if we are to
  * sync to another sync server.
  */
-internal fun UMN.mutationLog(serializer: DocumentSerializer, forceRepopulate: Boolean = false): Pair<AnnouncingUMN, MutationLog> {
+internal fun UMNLayer.mutationLog(serializer: DocumentSerializer, forceRepopulate: Boolean = false): Pair<AnnouncingUMN, MutationLog> {
     val log = MutationLog(this, "MUTATION_LOG", serializer, forceRepopulate)
     val umn = AnnouncingUMN(this, log)
     return umn to log
@@ -29,7 +29,7 @@ abstract class AnnouncingTestBattery {
     /**
      * Returns a new empty storage.
      */
-    abstract fun newStorage(): UMN
+    internal abstract fun newStorage(): UMNLayer
 
     private lateinit var umn: AnnouncingUMN
     private lateinit var log: MutationLog
@@ -69,19 +69,19 @@ class AnnouncingUMNTest {
     // doesn't test the indexing capabilities per se; it tests whether the IndexingUMN still behaves as a proper UMN storage.
     @Nested inner class BasicTests {
         @Nested inner class InMemory : GenericUmnTestBattery() {
-            override fun newUmn(): UMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).mutationLog(JavaDocumentSerializer).first
+            override fun newUmn(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).mutationLog(JavaDocumentSerializer).first
         }
         @Nested inner class OnMvstore : GenericUmnTestBattery() {
-            override fun newUmn(): UMN = createMvstoreUMN().mutationLog(JavaDocumentSerializer).first
+            override fun newUmn(): UMNLayer = createMvstoreUMN().mutationLog(JavaDocumentSerializer).first
         }
     }
 
     @Nested inner class ReplayLogSpecificTests {
         @Nested inner class InMemory : AnnouncingTestBattery() {
-            override fun newStorage(): UMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+            override fun newStorage(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
         }
         @Nested inner class OnMvstore : AnnouncingTestBattery() {
-            override fun newStorage(): UMN = createMvstoreUMN()
+            override fun newStorage(): UMNLayer = createMvstoreUMN()
         }
     }
 

@@ -111,7 +111,7 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
  * @param globalLogClient not closed by this class
  * @param onPulled hears [currentPtr] after each record applied, on the client's thread.
  */
-private class GlobalLogPuller(val umn: UMN, private val globalLogClient: GlobalLogClient,
+private class GlobalLogPuller(val umn: UMNLayer, private val globalLogClient: GlobalLogClient,
                               val documentSerializer: DocumentSerializer,
                               val typeToClassResolver: TypeToClassResolver,
                               private val currentLogPointer: UtilityMap<Boolean, Long>,
@@ -181,32 +181,9 @@ private class GlobalLogPuller(val umn: UMN, private val globalLogClient: GlobalL
 private const val POINTER_SAVE_INTERVAL_NANOS = 1_000_000_000L
 
 /**
- * Wraps given receiver and syncs all changes to the global log through clients provided by given [clientProvider].
- * You need to call `SyncingUMN.syncer.start()` to actually start syncing, or set the [autoStart] parameter to true.
- *
- * It is possible to add syncing aspect to an already existing UMN database. If the sync log is detected to be empty,
- * a dummy [LogRecord.DocumentCreated] is created for every existing document. However, this only works once!
- * From this point on, you must use [SyncingUMN] to mutate the database, in order to properly populate the mutation log.
- * If you don't, the mutation log will not be populated with document changes and the changes will not be sent to other nodes.
- *
- * *Warning*: never use more than one sync on an UMN storage since they will use the same buffer in a thread-unsafe way
- * and they will send same changes multiple times to other nodes!
- *
- * @param clientProvider creates new clients. The client produced must not be started yet. Closed when the [SyncingUMN] is closed,
- * when the [Syncer] is [Syncer.stop]ped, or when its connection fails; the syncer then takes a new one after a back-off.
- * Both the client provider and client methods are called in a background thread.
- * @param serializer serializes/deserializes documents
- * @receiver wrap this UMN
- * @param autoStart if true the syncer is started automatically. Defaults to false.
- * @param forceRestartSync DANGEROUS. If true, all sync history is thrown out on this client, a fake sync history is reconstructed from the database
- * and everything is pushed to the global log. Only use this if you are switching your clients to a new sync server.
- * Re-pulls all events from the server - may result in duplicated records and data overwrite.
- * Always pass `false` here unless you know what you're doing! Stored by the time this returns: killed before then, the
- * node may forget the switch and pull the new server's log from the old one's position, skipping records for good, so
- * pass it on every start until a call with it has returned.
- * @return a wrapped receiver which syncs all changes to the global log.
+ * Wraps the receiver in the sync [UMN.Options.sync] documents; started already when [autoStart].
  */
-public fun UMN.syncing(clientProvider: () -> GlobalLogClient, serializer: DocumentSerializer, autoStart: Boolean = false, forceRestartSync: Boolean = false): SyncingUMN {
+internal fun UMNLayer.syncing(clientProvider: () -> GlobalLogClient, serializer: DocumentSerializer, autoStart: Boolean = false, forceRestartSync: Boolean = false): SyncingUMN {
     val syncingUMN = Syncer(this, serializer, clientProvider, forceRestartSync).syncingUMN
     if (autoStart) {
         syncingUMN.syncer.start()
@@ -215,21 +192,9 @@ public fun UMN.syncing(clientProvider: () -> GlobalLogClient, serializer: Docume
 }
 
 /**
- * Runs [block], committing its changes through a [SyncingUMN] once, as it returns, rather than each as it's made: for many
- * changes in a row, which would otherwise pay a commit each (`D_commit_per_local_edit`).
- *
- * ```
- * syncingUMN.batch {
- *     notes.forEach { syncingUMN.update(it.id, it.copy(tags = it.tags + tag)) }
- * }
- * ```
- *
- * Not a transaction: a [block] that throws keeps the changes it made, committed as it throws. Until it returns, a kill may
- * lose them, and, rarely, keep a document without its outgoing record, never pushed (`R_mvstore_store_per_map`). Batches
- * nest, the outermost committing; changes other threads make meanwhile commit each. Over a UMN that doesn't sync, [block]
- * runs and then commits.
+ * [UMN.batch], over whichever sync this chain holds, if any.
  */
-public fun <T> UMN.batch(block: () -> T): T {
+internal fun <T> UMNLayer.batch(block: () -> T): T {
     val log = generateSequence(this) { it.delegate }.filterIsInstance<AnnouncingUMN>().firstNotNullOfOrNull { it.listener as? MutationLog }
     if (log != null) return log.batch(block)
     try {
@@ -241,12 +206,8 @@ public fun <T> UMN.batch(block: () -> T): T {
 
 /**
  * Syncs all documents as they are modified in this UMN. To start the synchronization, call [Syncer.start].
- *
- * A change through it is committed before it returns, on the calling thread: a killed process then keeps it, and its
- * outgoing record. A power cut may still lose it, as H2 doesn't sync the file to disk (`R_kill_vs_crash`). Many changes in
- * a row commit once with [batch].
  */
-public class SyncingUMN internal constructor(override val delegate: AnnouncingUMN, public val syncer: Syncer) : UMN by delegate {
+internal class SyncingUMN(override val delegate: AnnouncingUMN, val syncer: Syncer) : UMNLayer by delegate {
     override fun close() {
         syncer.close()
         syncer.awaitClose()
@@ -255,7 +216,7 @@ public class SyncingUMN internal constructor(override val delegate: AnnouncingUM
 }
 
 /**
- * Thread-safe syncer syncing given UMN. Use [UMN.syncing] to obtain instances of this class. Then, call [start] to start syncing.
+ * Thread-safe syncer syncing given UMN. A [UMN] opened with [UMN.Options.sync] holds one, its [UMN.syncer]; call [start] to start syncing.
  *
  * While started, the syncer keeps one client connected: when the client's connection fails, the syncer closes it and
  * takes a new one from [clientProvider], after a back-off growing from 1 second to 1 minute. Only an
@@ -263,7 +224,7 @@ public class SyncingUMN internal constructor(override val delegate: AnnouncingUM
  * [setStatusListener] tells the app which of these is happening, e.g. to show "offline" or "wrong password":
  *
  * ```
- * syncingUMN.syncer.setStatusListener { status ->
+ * umn.syncer.setStatusListener { status ->
  *     runOnUiThread { showSyncStatus(status) }  // Android; called on the syncer's own thread
  * }
  * ```
@@ -278,7 +239,7 @@ public class SyncingUMN internal constructor(override val delegate: AnnouncingUM
  * Always pass `false` here unless you know what you're doing!
  * @param backoff shortened by tests only.
  */
-public class Syncer internal constructor(private val underlyingUMN: UMN,
+public class Syncer internal constructor(private val underlyingUMN: UMNLayer,
                                   serializer: DocumentSerializer,
                                   private val clientProvider: ()->GlobalLogClient,
                                   forceRestartSync: Boolean,
@@ -325,7 +286,7 @@ public class Syncer internal constructor(private val underlyingUMN: UMN,
      * Use this UMN to interact with the database. All actions done on this UMN will be stored in the mutation log
      * and synced (once the syncing is [start]ed).
      */
-    public val syncingUMN: SyncingUMN = SyncingUMN(announcingUMN, this)
+    internal val syncingUMN: SyncingUMN = SyncingUMN(announcingUMN, this)
 
     /**
      * What the syncer is doing right now; changes on the syncer's own thread, as [setStatusListener] hears it.

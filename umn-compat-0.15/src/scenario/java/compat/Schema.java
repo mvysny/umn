@@ -1,7 +1,6 @@
 package compat;
 
 import com.gitlab.mvysny.umn.core.DocumentSerializer;
-import com.gitlab.mvysny.umn.core.IndexingUMN;
 import com.gitlab.mvysny.umn.core.TypeToClassResolver;
 import kotlin.jvm.JvmClassMappingKt;
 import kotlin.reflect.KClass;
@@ -12,15 +11,11 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.UUID;
 
 /**
- * Aedict's node shape (aedict-common's {@code UMNUtils.kt}): its document types, a binary serializer and the kinds of
- * indices it defines.
+ * Aedict's node shape (aedict-common's {@code UMNUtils.kt}): its document types and a binary serializer. The kinds of
+ * indices it defines are {@link UmnApi}'s, as their type differs between 0.15 and HEAD.
  */
 public final class Schema {
     static final KClass<Category> CATEGORY = JvmClassMappingKt.getKotlinClass(Category.class);
@@ -93,24 +88,6 @@ public final class Schema {
             throw new IllegalArgumentException(clazz + " is not a known document type");
         }
     };
-
-    static final IndexingUMN.IndexDef<String, Category, Category> CATEGORY_BY_NAME =
-            IndexingUMN.IndexDef.Companion.simple("c_name", (Category c) -> Collections.singleton(c.name), CATEGORY);
-
-    /**
-     * A category's items in order, as Aedict's {@code idxCategoryItems}: a custom {@link java.io.Serializable} key.
-     */
-    static final IndexingUMN.IndexDef<ItemKey, Item, Item> ITEMS_OF_CATEGORY =
-            IndexingUMN.IndexDef.Companion.simple("c_items", (Item i) -> Collections.singleton(new ItemKey(i.categoryId, i.ordinal)), ITEM);
-
-    /**
-     * Indexes an item but finds its category, as Aedict's {@code idxEntryRefKeyToCategory}.
-     */
-    static final IndexingUMN.IndexDef<String, Item, Category> CATEGORY_OF_TEXT =
-            new IndexingUMN.IndexDef<>("c_text", (Item i) -> Collections.singleton(i.text), ITEM, CATEGORY, (id, i) -> i.categoryId);
-
-    static final Set<IndexingUMN.IndexDef<?, ?, ?>> INDICES =
-            new HashSet<>(Arrays.asList(CATEGORY_BY_NAME, ITEMS_OF_CATEGORY, CATEGORY_OF_TEXT));
 
     private Schema() {
     }

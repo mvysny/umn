@@ -14,10 +14,10 @@ import kotlin.test.expect
 
 class MutationLogTest {
     @Nested inner class InMemory : MutationLogTestBattery() {
-        override fun newStorage(): UMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+        override fun newStorage(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
     }
     @Nested inner class OnMvstore : MutationLogTestBattery() {
-        override fun newStorage(): UMN = createMvstoreUMN()
+        override fun newStorage(): UMNLayer = createMvstoreUMN()
     }
 
     @Nested inner class KillMidPopulation {
@@ -29,7 +29,7 @@ class MutationLogTest {
          * makes, then the kill.
          * @return the documents' IDs.
          */
-        private fun killMidPopulation(populate: (UMN) -> Unit): List<UUID> {
+        private fun killMidPopulation(populate: (UMNLayer) -> Unit): List<UUID> {
             val store = MVStore.Builder().fileName(file.path).autoCommitDisabled().open()
             val node = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
             val ids = (1..100).map { node.create("doc $it") }
@@ -73,7 +73,7 @@ internal class KilledException : RuntimeException("simulated kill")
 /**
  * Walks the documents of [delegate], [MvstoreUMN.commit]s after the [after]th and throws [KilledException].
  */
-internal class KilledMidWalk(override val delegate: MvstoreUMN, private val after: Int) : UMN by delegate {
+internal class KilledMidWalk(override val delegate: MvstoreUMN, private val after: Int) : UMNLayer by delegate {
     override fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> =
         delegate.getSequenceOfSerializedDocs().withIndex().map { (index, doc) ->
             if (index == after) {
@@ -91,9 +91,9 @@ abstract class MutationLogTestBattery {
     /**
      * Returns a new empty storage.
      */
-    abstract fun newStorage(): UMN
+    internal abstract fun newStorage(): UMNLayer
 
-    private lateinit var storage: UMN
+    private lateinit var storage: UMNLayer
     @BeforeEach fun createStorage() { storage = newStorage() }
     @AfterEach fun closeStorage() { storage.close() }
     @Nested inner class InitialPopulation {

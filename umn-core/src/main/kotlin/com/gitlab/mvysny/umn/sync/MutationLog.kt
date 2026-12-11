@@ -33,14 +33,14 @@ private object FailingSerializer : DocumentSerializer {
  * @param onPopulate runs on every population, before the commit storing it: what it writes into [umn] is stored before the
  * buffer counts as populated, and a kill mid-population runs it again on the next open (`D_refill_rewinds`).
  */
-public class MutationLog internal constructor(
-        public val umn: UMN,
+internal class MutationLog(
+        public val umn: UMNLayer,
         bufferName: String,
         public val serializer: DocumentSerializer,
         public val forceRepopulate: Boolean,
         onPopulate: () -> Unit
 ) : AnnouncingUMN.Listener {
-    public constructor(umn: UMN, bufferName: String, serializer: DocumentSerializer, forceRepopulate: Boolean) :
+    constructor(umn: UMNLayer, bufferName: String, serializer: DocumentSerializer, forceRepopulate: Boolean) :
         this(umn, bufferName, serializer, forceRepopulate, {})
 
     public val fifolog: AckFIFOBuffer<ByteArray>

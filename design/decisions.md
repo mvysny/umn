@@ -210,7 +210,7 @@ connects: until the next store, a second later or whenever the app starts the sy
 the refill and the old pointer. Why not rewind on the flag in the constructor, before the marker's
 removal commits: a store between the two writes still keeps one without the other, and a pointer
 cleared without the refill leaves the new server without this node's documents. What stays open is
-the flag itself, in memory until that first commit, so the app passes it until `syncing()` returns.
+the flag itself, in memory until that first commit, so the app passes it until `UMN.open()` returns.
 
 ## D_compact_on_startup — Why does the proxy server rewrite its log on every start?
 
@@ -283,10 +283,9 @@ migrates its maps itself, as {IndexingUMN} drops the map of an index no longer p
 (`D_build_index_on_open`), so an app never names one. Why not `internal` members on {UMN}: Kotlin
 allows none in an interface. Why not keep them public for an app's own node-local map: no app
 keeps one, and one can keep it in a store of its own. The cost: {IndexingUMN} and the sync run
-only over a chain ending in an {MvstoreUMN}, and a wrapper implemented outside `umn-core`, which
-nothing is today, must report its `delegate` faithfully.
+only over a chain ending in an {MvstoreUMN}, which `UMN.open()` builds (`D_one_facade`).
 
-## D_open_through_umn — Why does an app open its store through `MvstoreUMN.open()` rather than build the `MVStore` itself?
+## D_open_through_umn — Why does an app open its store through `UMN.open()` rather than build the `MVStore` itself?
 
 What a node's store needs at its open is UMN's: dropping the pages old H2s leaked, before the
 store opens (`D_drop_leaked_pages`), compression, and H2's defaults, which keep the file small
@@ -294,7 +293,28 @@ store opens (`D_drop_leaked_pages`), compression, and H2's defaults, which keep 
 (`R_h2_reads_one_format`), a migration joins them, and an app that skipped it would fail at every
 start. Built by each app, each step was one more an app must remember: Aedict Reader, on 0.18,
 opens its store without dropping the leaked pages, and nothing would tell it to start. So
-{MvstoreUMN.open} takes the file and does them all. Why not make the constructor taking an
-`MVStore` internal: tests and tools open stores their own way, read-only, in memory or with tuned
-timers; its KDoc marks it internal instead. The cost: a store opened through the constructor skips
-what `open()` does, a 2.x migration included.
+{UMN.open} takes the file and does them all. Why not make the `open()` taking an `MVStore` internal:
+tests and tools open stores their own way, read-only, in memory or with tuned timers; its KDoc
+says so. The cost: a store opened through it skips what the file-taking `open()` does, a 2.x
+migration included.
+
+## D_one_facade — Why does an app open one `UMN` rather than stack the wrappers itself?
+
+An app opens one {UMN}, a class, with what it keeps beside the documents:
+`UMN.open(file, …) { indices(…); sync { … } }`. The wrappers, {MvstoreUMN}, {IndexingUMN} and the
+sync, are internal, and {UMN.open} stacks them in the one order that works. Why not let the app
+stack them, as through 0.19: the order was a rule nothing checked. Indices over sync compiled, and
+indexed the node's own changes but never the records it pulled, as those apply below them, and a
+built index is never rebuilt (`D_build_index_on_open`). Two {IndexingUMN}s over one store dropped
+each other's maps, and a write to an inner wrapper bypassed the outer ones. Nor did a stack let an
+app add a wrapper of its own: a wrapper reaches the store's maps along its `delegate` chain
+(`D_store_owns_utility_maps`). Why not a fat {UMN} carrying the indices' and the sync's methods
+itself: one type mixing three concerns, where the facade hands out an index handle and the
+{Syncer}. Why does {UMN.syncer} throw rather than return null for a node opened without sync: an
+app configures it once, at its open; a `?` only makes each call site choose how to fail, and `?.`
+chooses silence, a node that never syncs and says nothing, where the throw shows on the first run.
+{UMN.index} throws for an index not passed, alike. Why not have `open()` return a second type
+whose `syncer` is never null: a second public type bought for what the throw gives on the first
+run. The cost: the `open()` taking an `MVStore`, for tests and tools (`D_open_through_umn`), lets
+two nodes share a store, and their syncers its outgoing buffer, which the file-taking `open()`
+can't, as H2's lock fails a second open of one file even within one JVM (`UMNTest`).

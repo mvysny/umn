@@ -7,7 +7,7 @@ import kotlin.test.expect
 /**
  * Creates an [UMN] backed by a file-based MV Store.
  */
-fun createMvstoreUMN(dbFileName: String = File.createTempFile("tmp", null).absolutePath): MvstoreUMN = MvstoreUMN(MVStore.open(dbFileName), JavaDocumentSerializer,
+internal fun createMvstoreUMN(dbFileName: String = File.createTempFile("tmp", null).absolutePath): MvstoreUMN = MvstoreUMN(MVStore.open(dbFileName), JavaDocumentSerializer,
     AutoTypeResolver)
 
 /**

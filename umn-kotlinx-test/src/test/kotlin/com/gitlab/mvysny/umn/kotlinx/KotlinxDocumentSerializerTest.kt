@@ -37,10 +37,10 @@ data class Note(@ProtoNumber(1) val title: String, @ProtoNumber(2) val stars: In
 class KotlinxDocumentSerializerTest {
     @Test fun `a document survives the store`() {
         val file = File.createTempFile("kotlinx", ".mv").absolutePath
-        val id = MvstoreUMN(MVStore.open(file), ProtoBufDocumentSerializer, AutoTypeResolver).use { umn ->
+        val id = UMN.open(MVStore.open(file), ProtoBufDocumentSerializer, AutoTypeResolver).use { umn ->
             umn.create(Note("milk", 3))
         }
-        MvstoreUMN(MVStore.open(file), ProtoBufDocumentSerializer, AutoTypeResolver).use { umn ->
+        UMN.open(MVStore.open(file), ProtoBufDocumentSerializer, AutoTypeResolver).use { umn ->
             expect(Note("milk", 3)) { umn.get(id, Note::class) }
         }
     }
