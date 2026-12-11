@@ -71,6 +71,11 @@ full-text as an `IndexDef` plus a join query. One wrapper, one lock, one reindex
 same fix also helps any other many-documents-per-key index. The other direction is a standalone
 wrapper again, fixed as listed above.
 
+Since `D_one_facade` no app stacks a wrapper: either way it's a layer `UMN.open()` builds, below
+the sync like the indices, as pulled records apply below the sync. A standalone one is a second
+kind of derived state, and then it and `IndexingUMN` each need "prepare the entries for (id, new,
+old)" and "build on open": a narrow internal hook, not a document store's interface.
+
 ## Scope as first sketched (issue #7, 2019)
 
 - **Queries:** AND on words first, OR later; never wildcards, fuzzy matching, fields or phrases.
@@ -87,7 +92,7 @@ wrapper again, fixed as listed above.
 - `Q_fulltext_use_case`: what uses it first? If it is Aedict's notepad, which text is searched:
   an `EntryRef`'s embedded entry (Japanese, plus English glosses) or a `TagDoc`'s free text? The
   answer decides the analyzer, whether prefix match is needed, and whether ranking matters.
-- `Q_fulltext_shape`: a posting-layout index kind in `IndexingUMN`, or a standalone wrapper?
+- `Q_fulltext_shape`: a posting-layout index kind in `IndexingUMN`, or a layer of its own?
 - `Q_fulltext_bench`: measure absolute times this time. The city list is gone, so pick a dataset
   that can be committed or downloaded again, ideally Aedict-shaped.
 - `Q_reindex`: rebuilding a node-local index from the documents, for `IndexingUMN` and full-text

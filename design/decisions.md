@@ -20,7 +20,8 @@ a user's devices. {UMN} is a map from UUID to a serialized document, mutated onl
 `update` and `delete`; MVStore appends each write to its copy-on-write log. Three mutations mean
 three {LogRecord} types, so the change history is a log the proxy server stores without reading
 it and any node can replay in global order — that is the whole sync design. Indices and sync are
-wrappers, each keeping its own state in node-local utility maps. Why not SQL or sqlite: 10-100× slower than MVStore, and a query
+layers over that map, each keeping its own state in node-local utility maps, which {UMN.open}
+stacks behind the one facade (`D_one_facade`). Why not SQL or sqlite: 10-100× slower than MVStore, and a query
 language has no replayable shape. Why not JSON documents: binary serialization is faster on a
 phone, so the format is the caller's {DocumentSerializer}. The cost we carry: no transactions,
 no query planner, and a changed index definition takes a new index name (`D_build_index_on_open`).
@@ -319,7 +320,8 @@ itself: one type mixing three concerns, where the facade hands out an index hand
 {Syncer}. Why does {UMN.syncer} throw rather than return null for a node opened without sync: an
 app configures it once, at its open; a `?` only makes each call site choose how to fail, and `?.`
 chooses silence, a node that never syncs and says nothing, where the throw shows on the first run.
-{UMN.index} throws for an index not passed, alike. Why not have `open()` return a second type
+A `syncerOrNull` comes the day some code must branch on it. {UMN.index} throws for an index not
+passed, alike. Why not have `open()` return a second type
 whose `syncer` is never null: a second public type bought for what the throw gives on the first
 run. The cost: the `open()` taking an `MVStore`, for tests and tools (`D_open_through_umn`), lets
 two nodes share a store, and their syncers its outgoing buffer, which the file-taking `open()`

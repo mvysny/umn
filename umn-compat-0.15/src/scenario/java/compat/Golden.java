@@ -65,7 +65,8 @@ public final class Golden {
     }
 
     /**
-     * The record a node writes for a document it had before it first synced.
+     * The record a node writes for a document it had before it first synced, its bytes taken from the store itself.
+     * {@code MvstoreUMN} is internal to HEAD's UMN, which Java doesn't enforce.
      */
     private static LogRecord.DocumentCreated2 populated() {
         MVStore store = new MVStore.Builder().open();

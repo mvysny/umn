@@ -10,7 +10,7 @@ The U.M.N. is a NoSQL data storage designed to have the following properties:
 ## Promises
 
 - **Runs on Android, minSdk 24 (7.0)**, Aedict's and Aedict Reader's floor. `umn-core`, `umn-proxy-protocol` and `umn-proxy-client` target Java 17 bytecode, which Android Gradle Plugin 8+ desugars, and keep to the Java APIs and dependencies API 24 has.
-- **A dumb core.** The storage is a UUID → blob map with three mutations; every other capability is a wrapper around it. See `D_three_op_log`.
+- **A dumb core.** The storage is a UUID → blob map with three mutations; every other capability is a layer over it, behind the one `UMN` facade. See `D_three_op_log`, `D_one_facade`.
 - **0.15-compatible on the wire both ways, on disk one way.** Every later release syncs with 0.15 nodes and proxy servers, and opens any file 0.9 or a later release wrote, migrating it in place; an older release never opens a newer file, as no node or proxy server is ever downgraded. See `D_frozen_0_15_formats`.
 
 ## Design docs
@@ -31,11 +31,11 @@ moved to the files above first.
 
 ## Invariants
 
-- **Mutate through the outermost wrapper only.** A write to a delegate bypasses the wrappers above it — indices go stale, the sync log misses the change.
+- **A local change goes through `UMN`, a pulled record through `IndexingUMN`.** Below `IndexingUMN` the indices go stale; a local change below `UMN` is never sent; a pulled record through `UMN` is logged again and echoes through the global log forever.
 - **Applying a `LogRecord` is idempotent.** The pusher re-sends unACKed records and every node replays its own records back.
 - **Utility maps are node-local, never synced.** Indices, the mutation log and the log pointer live there; each node rebuilds its own.
 - **A `GlobalLogClient` announces records in global-log order, append-only.** Nodes replaying a different order diverge.
-- **One `Syncer` per UMN storage.** Two share the outgoing buffer unsafely and double-send every change.
+- **One `UMN` per `MVStore`.** Two, which only `UMN.open(store: MVStore, …)` allows, share the outgoing buffer unsafely and double-send every change.
 
 ## Module map
 
