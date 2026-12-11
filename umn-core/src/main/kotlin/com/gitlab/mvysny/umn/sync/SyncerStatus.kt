@@ -43,7 +43,8 @@ public sealed class SyncerStatus {
  * A record from the global log failed to apply to this node: say an older app version got a document class it can't
  * deserialize, or an index's key getter threw. Syncing stalls at the record rather than skip it (`D_stall_on_bad_record`):
  * the [Syncer] drops the connection, reports [SyncerStatus.Offline] with this as the cause, and retries the record after
- * a back-off, until an app update makes it apply.
+ * a back-off, until an app update makes it apply. An [Error] thrown there, Kotlin's `TODO()` say, isn't caught: it reaches
+ * the thread the [GlobalLogClient] delivers records on, where it crashes an Android app.
  *
  * @property logIndex the record's position in the global log.
  */

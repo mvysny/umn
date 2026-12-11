@@ -127,9 +127,11 @@ pusher stopping with the puller. In practice it doesn't happen: Aedict's replay 
 loses the change on that node for good (`D_reconnect_in_syncer`), and nothing tells the app.
 Parking it, in a node-local map with every later record of its document queued behind it, retried
 on every start while the sync carries on, loses nothing and keeps the sync going, but builds
-machinery into the sync engine for a bug the app should fix (the owner, 2026-12-11). Aedict never
-had better: 0.15's {ProxyClient} died on such a record until the app restarted, then died on it
-again.
+machinery into the sync engine for a bug the app should fix (the owner, 2026-12-11). An `Error`
+from that code, Kotlin's `TODO()` say, isn't even stalled on: it crashes an Android app, on every
+start until the update. The app owns its programming errors, and a `VirtualMachineError` can't be
+handled anyway (the owner, the same day). Aedict never had better: 0.15's {ProxyClient} died on
+such a record until the app restarted, then died on it again.
 
 ## D_empty_javadoc_jars — Why publish near-empty javadoc jars rather than Dokka's KDoc?
 

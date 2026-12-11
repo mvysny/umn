@@ -256,16 +256,19 @@ class SyncingUMNTest {
 
     @Nested inner class RecordNotApplied {
         /**
-         * While true, indexing "poison" throws: [node] can't apply that record.
+         * While true, indexing "poison" throws, its keys in [idx], its value ID in [idxValueId] for "poison-value-id": [node]
+         * can't apply that record.
          */
         @Volatile private var broken = true
         private val idx = IndexingUMN.IndexDef.simple<String, String>("identity",
             { doc -> if (broken && doc == "poison") throw RuntimeException("simulated") else setOf(doc) }, String::class)
+        private val idxValueId = IndexingUMN.IndexDef<String, String, String>("valueId", { doc -> setOf(doc) }, String::class,
+            String::class, { id, doc -> if (broken && doc == "poison-value-id") throw RuntimeException("simulated") else id })
         private val statuses = CopyOnWriteArrayList<SyncerStatus>()
         private lateinit var node: SyncingUMN
         private lateinit var other: SyncingUMN
         @BeforeEach fun createUmns() {
-            node = Syncer(IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), setOf(idx)), JavaDocumentSerializer,
+            node = Syncer(IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), setOf(idx, idxValueId)), JavaDocumentSerializer,
                 { log.newClient() }, false, Backoff(10, 50)).syncingUMN
             node.syncer.setStatusListener { statuses.add(it) }
             node.syncer.start()
@@ -290,6 +293,19 @@ class SyncingUMNTest {
             broken = false
             expectAsync(true) { node.exists(poison) && node.exists(after) }
             expect(poison to "poison") { node.facet<IndexingUMN>().getIndex(idx).findFirstDoc(For.Key("poison")) }
+        }
+
+        @Test fun `a record whose value ID fails writes nothing while it stalls, and is indexed in full once fixed`() {
+            val poison = other.create("poison-value-id")
+            expectAsync(true) { stalls().size >= 2 }
+            expect(false) { node.exists(poison) }
+            expect(true) { node.facet<IndexingUMN>().getIndex(idx).isEmpty() }
+
+            broken = false
+            expectAsync(true) { node.exists(poison) }
+            val indexing = node.facet<IndexingUMN>()
+            expect(poison to "poison-value-id") { indexing.getIndex(idx).findFirstDoc(For.Key("poison-value-id")) }
+            expect(poison to "poison-value-id") { indexing.getIndex(idxValueId).findFirstDoc(For.Key("poison-value-id")) }
         }
     }
 

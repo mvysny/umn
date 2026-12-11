@@ -6,6 +6,11 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 
 ## 0.20 — unreleased
 
+- `IndexingUMN` runs an index's `valueIdGetter` before writing the document, as it runs the
+  `keyGetter`, so a getter that throws writes nothing. 0.19 and earlier ran it after the write: one
+  that threw left the document written and the indices before it updated, and a sync record
+  stalled on it, applying once the app was fixed, left that index stale for good.
+  `create(document)`, whose ID comes from the write, takes the document back out.
 - `IndexingUMN` clears every index no longer passed, also one a store 0.17 or older last opened.
   0.18 and 0.19 cleared only an index they had built: an index renamed at a store's first open on
   0.18 or later kept its old entries in the file for good, never read. The next open clears them.

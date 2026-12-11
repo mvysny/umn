@@ -122,10 +122,10 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
 
     override fun create(document: Any, id: UUID): Boolean {
         return indexUpdaterGlobalLock.withLock {
-            val indexUpdates = prepareIndexUpdates(document, null)
+            val indexUpdates = prepareIndexUpdates(document, null)(id)
             val created = delegate.create(document, id)
             if (created) {
-                indexUpdates.forEach { it(id) }
+                indexUpdates.forEach { it() }
             }
             created
         }
@@ -133,19 +133,29 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
 
     override fun create(document: Any): UUID {
         return indexUpdaterGlobalLock.withLock {
-            val indexUpdates = prepareIndexUpdates(document, null)
+            val prepared = prepareIndexUpdates(document, null)
             val id = delegate.create(document)
-            indexUpdates.forEach { it(id) }
+            // the value IDs need the ID the write assigns: one that fails takes the document back out
+            val indexUpdates = try {
+                prepared(id)
+            } catch (t: Throwable) {
+                runCatching { delegate.delete(id) }.exceptionOrNull()?.let { t.addSuppressed(it) }
+                throw t
+            }
+            indexUpdates.forEach { it() }
             id
         }
     }
 
     /**
-     * Runs every index's [IndexDef.keyGetter] now, before the caller writes the document; the returned updates write the index
-     * entries, given the document ID.
+     * Runs every index's [IndexDef.keyGetter] now; the returned function runs their [IndexDef.valueIdGetter]s, given the
+     * document ID, and returns the updates writing the index entries. The caller writes the document between the two, so a
+     * getter that throws writes nothing.
      */
-    private fun prepareIndexUpdates(newDoc: Any?, oldDoc: Any?): List<(UUID) -> Unit> =
-        indexMap.values.map { it.prepareUpdate(newDoc, oldDoc) }
+    private fun prepareIndexUpdates(newDoc: Any?, oldDoc: Any?): (UUID) -> List<() -> Unit> {
+        val prepared = indexMap.values.map { it.prepareUpdate(newDoc, oldDoc) }
+        return { id -> prepared.map { it(id) } }
+    }
 
     /**
      * An index definition. Index provides very quick lookup of a document for given key.
@@ -178,7 +188,8 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
      * all other document types will be ignored and will not be indexed by this index.
      * @property valueType the type of documents associated with the keys. Typically equal to [documentType] for simple indices.
      * @property valueIdGetter which ID to actually associate with the key. Receives the document ID and the document itself. By default simply
-     * returns the ID. Runs after the document is written, so it must not throw: the document would stay unindexed.
+     * returns the ID. Like the [keyGetter], it runs before the document is written: if it throws, the mutation throws and nothing
+     * is written.
      */
     public class IndexDef<K : Comparable<K>, D : Any, V : Any>(
             public val name: String,
@@ -381,23 +392,26 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
         public fun getSize(): Int = getCount(For.all())
 
         /**
-         * Computes the keys of [newDoc] and [oldDoc] now; the returned function moves the document's index entries from the old
-         * keys to the new ones. A create passes no [oldDoc], a delete no [newDoc].
+         * Computes the keys of [newDoc] and [oldDoc] now, and their value IDs once given the document ID; the update that call
+         * returns moves the document's index entries from the old keys to the new ones, computing nothing more. A create passes
+         * no [oldDoc], a delete no [newDoc].
          */
-        internal fun prepareUpdate(newDoc: Any?, oldDoc: Any?): (id: UUID) -> Unit {
+        internal fun prepareUpdate(newDoc: Any?, oldDoc: Any?): (id: UUID) -> () -> Unit {
             val docType = def.documentType.javaObjectType
             val newD: D? = if (docType.isInstance(newDoc)) docType.cast(newDoc) else null
             val oldD: D? = if (docType.isInstance(oldDoc)) docType.cast(oldDoc) else null
             val newKeys: Set<K> = newD?.let(def.keyGetter) ?: setOf()
             val oldKeys: Set<K> = oldD?.let(def.keyGetter) ?: setOf()
-            return { id ->
+            return fun(id: UUID): () -> Unit {
                 val newValueId = newD?.let { def.valueIdGetter(id, it) }
                 val oldValueId = oldD?.let { def.valueIdGetter(id, it) }
-                if (newValueId != null && newValueId == oldValueId) {
-                    registerUnregisterIndices(newValueId, newKeys, oldKeys)
-                } else {
-                    if (oldValueId != null) registerUnregisterIndices(oldValueId, setOf(), oldKeys)
-                    if (newValueId != null) registerUnregisterIndices(newValueId, newKeys, setOf())
+                return {
+                    if (newValueId != null && newValueId == oldValueId) {
+                        registerUnregisterIndices(newValueId, newKeys, oldKeys)
+                    } else {
+                        if (oldValueId != null) registerUnregisterIndices(oldValueId, setOf(), oldKeys)
+                        if (newValueId != null) registerUnregisterIndices(newValueId, newKeys, setOf())
+                    }
                 }
             }
         }
@@ -557,18 +571,18 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
     override fun delete(id: UUID) {
         indexUpdaterGlobalLock.withLock {
             val document: Any = find(id, Any::class) ?: return
-            val indexUpdates = prepareIndexUpdates(null, document)
+            val indexUpdates = prepareIndexUpdates(null, document)(id)
             delegate.delete(id)
-            indexUpdates.forEach { it(id) }
+            indexUpdates.forEach { it() }
         }
     }
 
     override fun update(id: UUID, document: Any) {
         indexUpdaterGlobalLock.withLock {
             val oldDoc: Any = get(id, Any::class)
-            val indexUpdates = prepareIndexUpdates(document, oldDoc)
+            val indexUpdates = prepareIndexUpdates(document, oldDoc)(id)
             delegate.update(id, document)
-            indexUpdates.forEach { it(id) }
+            indexUpdates.forEach { it() }
         }
     }
 

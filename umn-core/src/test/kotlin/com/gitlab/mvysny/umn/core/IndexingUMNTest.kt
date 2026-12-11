@@ -689,6 +689,40 @@ abstract class IndexingUmnTestBattery {
         }
     }
 
+    /**
+     * [idxIdentity] comes first, so a write that ran the value ID getters only after it would have updated that index already.
+     */
+    @Nested inner class ThrowingValueIdGetter {
+        private val idxThrowing = IndexingUMN.IndexDef<String, String, String>("throwing", { doc -> setOf(doc) }, String::class,
+            String::class, { id, doc -> if (doc.startsWith("bad")) throw RuntimeException("simulated") else id })
+        private val storage = newStorage()
+        private val umn = IndexingUMN(storage, setOf(idxIdentity, idxThrowing))
+
+        @Test fun `create() writes nothing`() {
+            assertFailsWith<RuntimeException> { umn.create("bad") }
+            val id = UUID.randomUUID()
+            assertFailsWith<RuntimeException> { umn.create("bad", id) }
+            expect(true) { storage.isEmpty() }
+            expect(true) { umn.getIndex(idxIdentity).isEmpty() }
+        }
+
+        @Test fun `update() writes nothing`() {
+            val id = umn.create("good")
+            assertFailsWith<RuntimeException> { umn.update(id, "bad") }
+            expect("good") { storage.get(id, String::class) }
+            expect(id to "good") { umn.getIndex(idxIdentity).findFirstDoc(For.Key("good")) }
+            expect(null) { umn.getIndex(idxIdentity).findFirstDoc(For.Key("bad")) }
+        }
+
+        @Test fun `delete() writes nothing`() {
+            val id = UUID.randomUUID()
+            IndexingUMN(storage, setOf(idxIdentity)).create("bad", id)
+            assertFailsWith<RuntimeException> { umn.delete(id) }
+            expect("bad") { storage.get(id, String::class) }
+            expect(id to "bad") { umn.getIndex(idxIdentity).findFirstDoc(For.Key("bad")) }
+        }
+    }
+
     @Nested inner class BuildOnOpen {
         private val storage = newStorage()
         private val indexState: UtilityMap<String, Boolean> get() = storage.openUtilityMap("INDEX_STATE")
