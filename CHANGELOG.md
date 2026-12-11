@@ -4,7 +4,7 @@ What changes for a user of each release, newest first. A `Breaking:` line carrie
 step; the wire format never breaks, and a release opens every file 0.9 or later wrote
 (`D_frozen_0_15_formats`). Releases before 0.16 have no entries.
 
-## 0.20 — unreleased
+## 0.20 — 2026-12-11
 
 - UMN runs an index's `valueIdGetter` before writing the document, as it runs the
   `keyGetter`, so a getter that throws writes nothing. 0.19 and earlier ran it after the write: one

@@ -15,7 +15,7 @@ repositories {
     mavenCentral()
 }
 dependencies {
-    implementation("com.gitlab.mvysny.umn:umn-proxy-client:0.19")
+    implementation("com.gitlab.mvysny.umn:umn-proxy-client:0.20")
 }
 ```
 
