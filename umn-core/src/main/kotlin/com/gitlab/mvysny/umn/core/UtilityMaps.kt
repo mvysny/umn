@@ -43,14 +43,13 @@ internal interface UtilityMaps {
 }
 
 /**
- * The utility maps of the store at the end of this [delegate][UMN.delegate] chain.
+ * The utility maps of the [MvstoreUMN] at the end of this [delegate][UMN.delegate] chain.
  *
- * @throws IllegalStateException if that store is neither [MvstoreUMN] nor [InMemoryUMN].
+ * @throws IllegalStateException if the chain ends in another store.
  */
-@Suppress("DEPRECATION")
 internal val UMN.utilityMaps: UtilityMaps
-    get() = when (val store = generateSequence(this) { it.delegate }.last()) {
-        is MvstoreUMN -> store.utilityMaps
-        is InMemoryUMN -> store.utilityMaps
-        else -> throw IllegalStateException("$store keeps no utility maps: end the UMN chain in an MvstoreUMN")
+    get() {
+        val store = generateSequence(this) { it.delegate }.last()
+        check(store is MvstoreUMN) { "$store keeps no utility maps: end the UMN chain in an MvstoreUMN" }
+        return store.utilityMaps
     }

@@ -30,6 +30,9 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
   itself: `IndexingUMN` drops the map of every index it isn't passed. Migration: delete a
   `dropUtilityMap("INDEX2_…")` call; keep an app's own node-local map in a store of its own. A `UMN` implemented outside this library drops the overrides, and
   `IndexingUMN` and the sync need its `delegate` chain to end in an `MvstoreUMN`.
+- **Breaking:** `InMemoryUMN` and `InMemoryUtilityMap`, deprecated since 0.18, are gone.
+  Migration: replace `InMemoryUMN(resolver, serializer)` with
+  `MvstoreUMN.inMemory(serializer, resolver)`, as 0.19's IDE quick-fix does.
 - **Breaking:** needs Android 7.0 (API 24); 0.16 to 0.19 ran on 5.1 (API 22). Migration:
   `minSdk = 24` or higher.
 - **Breaking:** the `updateIfPresent()` extensions of `MVMap` and `ConcurrentHashMap` are gone, as

@@ -277,13 +277,12 @@ entry per map.
 
 A utility map holds UMN's own state: index entries and their build state, the outgoing buffer, the
 log pointer. On {UMN}, every wrapper forwarded three methods to its delegate, an app could open or
-drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreUMN} and
-{InMemoryUMN} each own an internal {UtilityMaps}, which a wrapper reaches through its `delegate`
-chain (`UMN.utilityMaps`). UMN migrates its maps itself, as {IndexingUMN} drops the map of an index
-no longer passed (`D_build_index_on_open`), so an app never names one. Why not `internal` members
+drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreUMN} owns an
+internal {UtilityMaps}, which a wrapper reaches through its `delegate` chain (`UMN.utilityMaps`).
+UMN migrates its maps itself, as {IndexingUMN} drops the map of an index no longer passed (`D_build_index_on_open`), so an app never names one. Why not `internal` members
 on {UMN}: Kotlin allows none in an interface. Why not keep them public for an app's own node-local
 map: no app keeps one, and one can keep it in a store of its own. The cost: {IndexingUMN}
-and the sync run only over a chain ending in one of the two stores, and a wrapper implemented
+and the sync run only over a chain ending in an {MvstoreUMN}, and a wrapper implemented
 outside `umn-core`, which nothing is today, must report its `delegate` faithfully.
 
 ## D_open_through_umn — Why does an app open its store through `MvstoreUMN.open()` rather than build the `MVStore` itself?
