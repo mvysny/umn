@@ -65,8 +65,8 @@ object NodeCommitCost {
         // a synced node's store at its live size: its documents, its indices built, compacted, its outgoing buffer empty
         val raw = File(file.path + ".raw").apply { delete() }
         open(raw).let { store ->
-            val bare = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
-            ids.forEachIndexed { i, id -> bare.create(note(i), id) }
+            val bare = NodeStore(store, JavaDocumentSerializer, AutoTypeResolver)
+            ids.forEachIndexed { i, id -> bare.documents.create(note(i), id) }
             store.commit()
             UMN.open(store, JavaDocumentSerializer, AutoTypeResolver) {
                 indices(byCategory, byWord)

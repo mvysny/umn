@@ -25,12 +25,12 @@ class IndexBuildGrowthTest {
     @Test fun `two indices over 30 000 documents don't grow the store several times over`(@TempDir dir: File) {
         val file = File(dir, "db")
         val store = MVStore.Builder().compress().autoCommitBufferSize(256).fileName(file.path).open()
-        val storage = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
+        val storage = NodeStore(store, JavaDocumentSerializer, AutoTypeResolver)
         val random = Random(1)
         val words = List(500) { List(2 + random.nextInt(4)) { 'a' + random.nextInt(26) }.joinToString("") }
         // in ID order, so the documents alone leave the file near their live size
         List(30_000) { UUID(random.nextLong(), random.nextLong()) }.sorted().forEachIndexed { i, id ->
-            storage.create(Note("category${random.nextInt(40)}", i, List(20) { words.random(random) }.joinToString(" ")), id)
+            storage.documents.create(Note("category${random.nextInt(40)}", i, List(20) { words.random(random) }.joinToString(" ")), id)
         }
         store.commit()
         val before = file.length()

@@ -20,7 +20,7 @@ none of 2.0.202's so far (`R_h2_1_4_200_drop_in`).
   Index maps: skip, `Indices` rebuilds them.
 - `Q_app_maps`: since 0.20 an app can't open a utility map (`D_store_owns_utility_maps`), so a
   `__` map the migrator doesn't know is an older release's app code's. Skip it, or copy it opaque?
-- **The migration runs in `MvstoreUMN.open()`**, before the store opens (`D_open_through_umn`).
+- **The migration runs in `NodeStore.open()`**, before the store opens (`D_open_through_umn`).
   `Q_h2_free_api`: the constructor taking an `MVStore`, for tests and tools, skips it; make it
   internal then? And `CompositeKey` reproduces 1.4's `Object[]` order.
 - **The proxy server** migrates at startup, beside `StartupCompaction`.

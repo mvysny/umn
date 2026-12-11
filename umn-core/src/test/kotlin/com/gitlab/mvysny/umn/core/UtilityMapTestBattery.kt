@@ -6,15 +6,15 @@ import org.junit.jupiter.api.Test
 import kotlin.test.expect
 
 /**
- * Tests the [UtilityMap]s of an [MvstoreUMN]; run it like [GenericUmnTestBattery].
+ * Tests the [UtilityMap]s of an [NodeStore]; run it like [GenericUmnTestBattery].
  */
 abstract class UtilityMapTestBattery {
     /**
      * Returns a new empty store.
      */
-    internal abstract fun newStore(): MvstoreUMN
+    internal abstract fun newStore(): NodeStore
 
-    private lateinit var store: MvstoreUMN
+    private lateinit var store: NodeStore
     private lateinit var map: UtilityMap<Long, String>
     @BeforeEach fun openMap() {
         store = newStore()

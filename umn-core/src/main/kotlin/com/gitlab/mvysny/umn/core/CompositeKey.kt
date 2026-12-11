@@ -15,7 +15,7 @@ import java.util.*
  * umn.getIndex(idxItems).findAllDocs(For.prefix(CompositeKey.of(categoryId)))   // ordered by ordinal
  * ```
  *
- * An index on [MvstoreUMN] stores it as an `Object[]` of the parts, natively, with no class names and
+ * An index on [NodeStore] stores it as an `Object[]` of the parts, natively, with no class names and
  * no Java serialization, so renaming or obfuscating app classes never breaks the index. A key sorts before
  * every longer key it is a prefix of: `("a") < ("a", 1) < ("a", 2) < ("b")`.
  *

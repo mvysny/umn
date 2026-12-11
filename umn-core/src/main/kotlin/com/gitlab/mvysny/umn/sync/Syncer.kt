@@ -106,7 +106,7 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
  * @param globalLogClient not closed by this class
  * @param onPulled hears [currentPtr] after each record applied, on the client's thread.
  */
-private class GlobalLogPuller(private val store: MvstoreUMN, private val apply: (LogRecord) -> Unit,
+private class GlobalLogPuller(private val store: NodeStore, private val apply: (LogRecord) -> Unit,
                               private val globalLogClient: GlobalLogClient,
                               private val currentLogPointer: UtilityMap<Boolean, Long>,
                               private val onPulled: (pointer: Long) -> Unit) : Closeable {
@@ -127,7 +127,7 @@ private class GlobalLogPuller(private val store: MvstoreUMN, private val apply: 
                 if (!closed && failure == null) {
                     try {
                         if (serializedItem != null) {
-                            apply(LogRecord.fromByteArray(serializedItem, store.serializer, store.typeToClassResolver)!!)
+                            apply(LogRecord.fromByteArray(serializedItem, store.documents.serializer, store.documents.typeToClassResolver)!!)
                         }
                         currentPtr++
                         onPulled(currentPtr)
@@ -198,7 +198,7 @@ private const val POINTER_SAVE_INTERVAL_NANOS = 1_000_000_000L
  * Always pass `false` here unless you know what you're doing!
  * @param backoff shortened by tests only.
  */
-public class Syncer internal constructor(private val store: MvstoreUMN,
+public class Syncer internal constructor(private val store: NodeStore,
                                   private val applyPulled: (LogRecord) -> Unit,
                                   private val clientProvider: ()->GlobalLogClient,
                                   forceRestartSync: Boolean,
@@ -213,7 +213,7 @@ public class Syncer internal constructor(private val store: MvstoreUMN,
     /**
      * buffer which stores outgoing changes until they are correctly transmitted over [GlobalLogClient] (produced by [clientProvider]).
      */
-    internal val mutationLog = MutationLog(store, "OUTGOING_BUFFER", store.serializer, forceRestartSync) {
+    internal val mutationLog = MutationLog(store, "OUTGOING_BUFFER", store.documents.serializer, forceRestartSync) {
         // a refilled buffer is for a new server, whose log starts at 0: `D_refill_rewinds`
         logPointer.put(false, null)
     }

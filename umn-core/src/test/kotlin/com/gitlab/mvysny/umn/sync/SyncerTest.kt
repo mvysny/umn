@@ -354,7 +354,7 @@ class SyncerTest {
             repeat(3) { run ->
                 val file = File(dir, "node$run")
                 val store = MVStore.Builder().fileName(file.path).autoCommitDisabled().open()
-                val node = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
+                val node = NodeStore(store, JavaDocumentSerializer, AutoTypeResolver)
                 // between ROOT2 and the log pointer: a store spends milliseconds walking them, in which the puller applies
                 // records and moves the pointer past them (`R_mvstore_store_per_map`)
                 repeat(3000) { node.openUtilityMap<Long, Long>("filler$it") }
@@ -368,9 +368,9 @@ class SyncerTest {
                 syncer.close()
                 syncer.awaitClose()
 
-                createMvstoreUMN(file.path).use { reopened ->
+                createNodeStore(file.path).use { reopened ->
                     val saved = reopened.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR").find(false)!!
-                    val missing = (0 until saved).count { !reopened.exists(UUID(0, it)) }
+                    val missing = (0 until saved).count { !reopened.documents.exists(UUID(0, it)) }
                     expect(0, "records missing below the saved pointer $saved, run $run") { missing }
                 }
             }
@@ -381,7 +381,7 @@ class SyncerTest {
             val store = MVStore.open(null)
             val umn = syncingNode(store, start = true) { log.newClient() }
             // a second view of the node's store, for its log pointer
-            val pointer = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver).openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
+            val pointer = NodeStore(store, JavaDocumentSerializer, AutoTypeResolver).openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
             try {
                 val ids = (1..3).map { other.create("doc $it") }
                 expectAsync(true) { ids.all { umn.exists(it) } }
@@ -410,8 +410,8 @@ class SyncerTest {
         private val b = UUID.randomUUID()
 
         @BeforeEach fun syncWithTheOldServer() {
-            createMvstoreUMN(file.path).use { node ->
-                repeat(100) { node.create("doc $it") }
+            createNodeStore(file.path).use { node ->
+                repeat(100) { node.documents.create("doc $it") }
                 MutationLog(node, "OUTGOING_BUFFER", JavaDocumentSerializer, false).drain()
                 node.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR").put(false, 1L)
             }
@@ -443,7 +443,7 @@ class SyncerTest {
             val store = openStore()
             assertFailsWith<KilledException> {
                 // not through UMN.open(), whose failure closes the store, storing what the kill must lose
-                Syncer(KilledMidWalk(store, after = 50), applyPulled = {}, clientProvider = { log.newClient() }, forceRestartSync = true)
+                Syncer(NodeStore(store, KilledMidWalk(store, after = 50)), applyPulled = {}, clientProvider = { log.newClient() }, forceRestartSync = true)
             }
             store.closeImmediately()
             expectTheNewLogPulledWhole()
@@ -464,8 +464,8 @@ class SyncerTest {
         @Test fun `a kill right after a local edit keeps it, and its outgoing record`() {
             val id = umn.create("a")
             store.closeImmediately()
-            createMvstoreUMN(file.path).use { reopened ->
-                expect("a") { reopened.find(id, String::class) }
+            createNodeStore(file.path).use { reopened ->
+                expect("a") { reopened.documents.find(id, String::class) }
                 expect(listOf(id)) { MutationLog(reopened, "OUTGOING_BUFFER", JavaDocumentSerializer, false).drain().map { it.id } }
             }
         }

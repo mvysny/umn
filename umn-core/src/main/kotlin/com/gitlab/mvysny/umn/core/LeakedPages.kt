@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * Drops the pages older H2s leaked from a closed MVStore file: pages a chunk counts live though no map reaches them,
- * which keep the chunk in the file for good. Backs [MvstoreUMN.open]; see `D_drop_leaked_pages`.
+ * which keep the chunk in the file for good. Backs [NodeStore.open]; see `D_drop_leaked_pages`.
  *
  * ## Implementation notes
  *

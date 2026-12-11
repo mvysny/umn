@@ -25,23 +25,23 @@ private object FailingSerializer : DocumentSerializer {
  * is intended to be used by the [Syncer] which pushes all changes to the server; pushed logs are no longer necessary
  * and may be deleted to reduce the database size.
  *
- * @param umn the store whose documents a population records.
+ * @param store the store whose documents a population records.
  * @param bufferName to which [UtilityMap] the mutation log will be stored.
  * @param serializer used to serialize documents to the log.
  * @param forceRepopulate if true, the [fifolog] will be destroyed and repopulated from the database. Use this when moving
  * sync to another sync server. Stored by the time the constructor returns; a kill before then may forget it.
- * @param onPopulate runs on every population, before the commit storing it: what it writes into [umn] is stored before the
+ * @param onPopulate runs on every population, before the commit storing it: what it writes into [store] is stored before the
  * buffer counts as populated, and a kill mid-population runs it again on the next open (`D_refill_rewinds`).
  */
 internal class MutationLog(
-        public val umn: MvstoreUMN,
+        private val store: NodeStore,
         bufferName: String,
         public val serializer: DocumentSerializer,
         public val forceRepopulate: Boolean,
         onPopulate: () -> Unit
 ) {
-    constructor(umn: MvstoreUMN, bufferName: String, serializer: DocumentSerializer, forceRepopulate: Boolean) :
-        this(umn, bufferName, serializer, forceRepopulate, {})
+    constructor(store: NodeStore, bufferName: String, serializer: DocumentSerializer, forceRepopulate: Boolean) :
+        this(store, bufferName, serializer, forceRepopulate, {})
 
     public val fifolog: AckFIFOBuffer<ByteArray>
 
@@ -54,15 +54,15 @@ internal class MutationLog(
 
     init {
         // buffer which stores the UMN mutation log.
-        val map: UtilityMap<Long, ByteArray> = umn.openUtilityMap(bufferName)
-        val initialPopulationMarker = umn.openUtilityMap<String, Boolean>("$bufferName-marker")
+        val map: UtilityMap<Long, ByteArray> = store.openUtilityMap(bufferName)
+        val initialPopulationMarker = store.openUtilityMap<String, Boolean>("$bufferName-marker")
         fifolog = AckFIFOBuffer(map)
         val populated = initialPopulationMarker.find("isPopulated") != null
         if (forceRepopulate || !populated) {
             if (populated) {
                 // stored before the clear: a kill mid-refill must leave no marker over a partial buffer
                 initialPopulationMarker.put("isPopulated", null)
-                umn.commit()
+                store.commit()
             }
             fifolog.clear()
 
@@ -71,17 +71,17 @@ internal class MutationLog(
             log.info("log history missing in $bufferName, creating fake from all current documents")
             check(map.isEmpty()) { "The FIFOBuffer was expected to be empty but it contains keys ${map.keyIterator(Long.MIN_VALUE..Long.MAX_VALUE).toList()}!!!" }
             var count = 0
-            umn.getSequenceOfSerializedDocs().forEach {
+            store.documents.getSequenceOfSerializedDocs().forEach {
                 // the serializer is not going to be called by DocumentCreated2, we can pass in a dummy impl
                 fifolog.append(LogRecord.DocumentCreated2(it.second, it.first).toByteArray(FailingSerializer))
                 count++
             }
             onPopulate()
             // a stored marker must imply every record above; a kill before it repopulates on the next open
-            umn.commit()
+            store.commit()
             initialPopulationMarker.put("isPopulated", true)
             // else a kill within the auto-commit's second repopulates, pushing every document again
-            umn.commit()
+            store.commit()
             log.info("log history faked, FIFOBuffer should now have $count records")
         }
     }
@@ -92,7 +92,7 @@ internal class MutationLog(
      */
     fun onRecord(logRecord: LogRecord) {
         fifolog.append(logRecord.toByteArray(serializer))
-        if (batchDepth.get() == 0) umn.commit()
+        if (batchDepth.get() == 0) store.commit()
     }
 
     /**
@@ -107,7 +107,7 @@ internal class MutationLog(
             val depth = batchDepth.get() - 1
             if (depth == 0) {
                 batchDepth.remove()
-                umn.commit()
+                store.commit()
             } else {
                 batchDepth.set(depth)
             }
@@ -120,7 +120,7 @@ internal class MutationLog(
      */
     public fun drain(): List<LogRecord> =
         generateSequence { val item = fifolog.poll(); fifolog.ackLowest(); item }
-            .map { LogRecord.fromByteArray(it, serializer, umn.typeToClassResolver)!! }
+            .map { LogRecord.fromByteArray(it, serializer, store.documents.typeToClassResolver)!! }
             .toList()
 
     public companion object {

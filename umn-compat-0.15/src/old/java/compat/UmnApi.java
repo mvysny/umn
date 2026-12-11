@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * What {@link Node} needs that UMN 0.15 and HEAD spell differently: opening a node file the way Aedict does (aedict-common's
@@ -81,5 +82,20 @@ final class UmnApi {
             throw new IllegalStateException("opened without sync");
         }
         syncing.getSyncer().start();
+    }
+
+    /**
+     * The bytes a node's store holds for {@code document}, as a {@code DocumentCreated2} record carries them.
+     */
+    static byte[] serialized(Object document) {
+        MVStore store = new MVStore.Builder().open();
+        try {
+            MvstoreUMN umn = new MvstoreUMN(store, Schema.SERIALIZER, Schema.TYPES);
+            UUID id = new UUID(0, 0);
+            umn.create(document, id);
+            return umn.findSerialized(id);
+        } finally {
+            store.close();
+        }
     }
 }

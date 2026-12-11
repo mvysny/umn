@@ -31,7 +31,7 @@ import kotlin.reflect.KClass
  * Thread-safe.
  */
 public class UMN private constructor(
-    private val store: MvstoreUMN,
+    private val store: NodeStore,
     internal val indices: Indices,
     options: Options,
 ) : Closeable {
@@ -40,6 +40,8 @@ public class UMN private constructor(
      * at once then store it, index it and record it in one order.
      */
     private val writeLock = ReentrantLock()
+
+    private val documents: DocumentMap = store.documents
 
     private val sync: Syncer? = options.clientProvider?.let {
         Syncer(store, ::applyPulled, it, options.forceRestartSync, options.backoff)
@@ -56,12 +58,12 @@ public class UMN private constructor(
      */
     public fun create(document: Any): UUID = writeLock.withLock {
         val entriesFor = indices.prepare(document, null)
-        val id = store.create(document)
+        val id = documents.create(document)
         // the value IDs need the ID the write assigns: one that fails takes the document back out
         val writeEntries = try {
             entriesFor(id)
         } catch (t: Throwable) {
-            runCatching { store.delete(id) }.exceptionOrNull()?.let { t.addSuppressed(it) }
+            runCatching { documents.delete(id) }.exceptionOrNull()?.let { t.addSuppressed(it) }
             throw t
         }
         writeEntries()
@@ -72,15 +74,15 @@ public class UMN private constructor(
     /**
      * @param clazz only casts: the type stored with the document decides what it deserializes into.
      */
-    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = store.find(id, clazz)
+    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = documents.find(id, clazz)
 
     /**
      * @param clazz only casts: the type stored with the document decides what it deserializes into.
      * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = store.get(id, clazz)
+    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = documents.get(id, clazz)
 
-    public fun exists(id: UUID): Boolean = store.exists(id)
+    public fun exists(id: UUID): Boolean = documents.exists(id)
 
     /**
      * @throws IllegalArgumentException if there's no document [id].
@@ -107,9 +109,9 @@ public class UMN private constructor(
         when (record) {
             is LogRecord.DocumentCreated -> {
                 val writeEntries = indices.prepare(record.document, null)(record.id)
-                if (store.create(record.document, record.id)) writeEntries()
+                if (documents.create(record.document, record.id)) writeEntries()
             }
-            is LogRecord.DocumentUpdated -> if (store.exists(record.id)) replace(record.id, record.document)
+            is LogRecord.DocumentUpdated -> if (documents.exists(record.id)) replace(record.id, record.document)
             is LogRecord.DocumentDeleted -> remove(record.id)
             is LogRecord.DocumentCreated2 -> throw IllegalStateException("A record only an outgoing buffer holds: $record")
         }
@@ -119,29 +121,29 @@ public class UMN private constructor(
      * @throws IllegalArgumentException if there's no document [id].
      */
     private fun replace(id: UUID, document: Any) {
-        if (indices.isEmpty()) return store.update(id, document)
-        val writeEntries = indices.prepare(document, store.get(id, Any::class))(id)
-        store.update(id, document)
+        if (indices.isEmpty()) return documents.update(id, document)
+        val writeEntries = indices.prepare(document, documents.get(id, Any::class))(id)
+        documents.update(id, document)
         writeEntries()
     }
 
     private fun remove(id: UUID) {
-        if (indices.isEmpty()) return store.delete(id)
-        val old = store.find(id, Any::class) ?: return
+        if (indices.isEmpty()) return documents.delete(id)
+        val old = documents.find(id, Any::class) ?: return
         val writeEntries = indices.prepare(null, old)(id)
-        store.delete(id)
+        documents.delete(id)
         writeEntries()
     }
 
-    private fun typeOf(document: Any): DocType = store.typeToClassResolver.toType(document.javaClass.kotlin)
+    private fun typeOf(document: Any): DocType = documents.typeToClassResolver.toType(document.javaClass.kotlin)
 
     /**
      * Every document's ID, in no particular order, read lazily. Documents may be changed or deleted while it is walked; it
      * doesn't see that, so it may return the ID of a document deleted meanwhile.
      */
-    public fun getSequenceOfIDs(): Sequence<UUID> = store.getSequenceOfIDs()
+    public fun getSequenceOfIDs(): Sequence<UUID> = documents.getSequenceOfIDs()
 
-    public fun isEmpty(): Boolean = store.isEmpty()
+    public fun isEmpty(): Boolean = documents.isEmpty()
 
     /**
      * Runs [block], committing its changes once, as it returns, rather than each as it's made: for many changes in a row,
@@ -260,7 +262,7 @@ public class UMN private constructor(
          */
         public fun open(file: File, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                         options: Options.() -> Unit = {}): UMN {
-            return open(MvstoreUMN.open(file, serializer, typeToClassResolver), options)
+            return open(NodeStore.open(file, serializer, typeToClassResolver), options)
         }
 
         /**
@@ -270,7 +272,7 @@ public class UMN private constructor(
          */
         public fun inMemory(serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                             options: Options.() -> Unit = {}): UMN {
-            return open(MvstoreUMN.inMemory(serializer, typeToClassResolver), options)
+            return open(NodeStore.inMemory(serializer, typeToClassResolver), options)
         }
 
         /**
@@ -284,13 +286,13 @@ public class UMN private constructor(
          */
         public fun open(store: MVStore, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                         options: Options.() -> Unit = {}): UMN {
-            return open(MvstoreUMN(store, serializer, typeToClassResolver), options)
+            return open(NodeStore(store, serializer, typeToClassResolver), options)
         }
 
         /**
          * Opens a node over [store], which it closes if this throws.
          */
-        internal fun open(store: MvstoreUMN, options: Options.() -> Unit = {}): UMN = try {
+        internal fun open(store: NodeStore, options: Options.() -> Unit = {}): UMN = try {
             val opts = Options().apply(options)
             UMN(store, Indices(store, opts.indices), opts)
         } catch (t: Throwable) {

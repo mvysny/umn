@@ -13,42 +13,42 @@ import kotlin.concurrent.thread
 import kotlin.test.assertContains
 import kotlin.test.expect
 
-class MvstoreUMNTest {
+class NodeStoreTest {
     @Nested inner class InMemoryUtilityMaps : UtilityMapTestBattery() {
-        override fun newStore(): MvstoreUMN = MvstoreUMN(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver)
+        override fun newStore(): NodeStore = NodeStore(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver)
     }
 
     @Nested inner class FileBasedUtilityMaps : UtilityMapTestBattery() {
-        override fun newStore(): MvstoreUMN = createMvstoreUMN()
+        override fun newStore(): NodeStore = createNodeStore()
     }
 
     @Test fun `re-creating same document does nothing`() {
-        MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).use { store ->
-            val id = store.create("testing document")
-            expect(false) { store.create("foo", id) }
-            expect("testing document") { store.get(id, String::class) }
+        NodeStore.inMemory(JavaDocumentSerializer, AutoTypeResolver).use { store ->
+            val id = store.documents.create("testing document")
+            expect(false) { store.documents.create("foo", id) }
+            expect("testing document") { store.documents.get(id, String::class) }
         }
     }
 
     @Test fun `threads opening a new utility map at once all write into one map`() {
-        MvstoreUMN(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver).use { umn ->
+        NodeStore(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver).use { store ->
             repeat(20) { round ->
                 val barrier = CyclicBarrier(8)
                 List(8) { i ->
                     thread {
                         barrier.await()
-                        umn.openUtilityMap<Int, String>("race$round").put(i, "foo")
+                        store.openUtilityMap<Int, String>("race$round").put(i, "foo")
                     }
                 }.forEach { it.join() }
-                expect(8, "round $round") { umn.openUtilityMap<Int, String>("race$round").keyCount() }
+                expect(8, "round $round") { store.openUtilityMap<Int, String>("race$round").keyCount() }
             }
         }
     }
 
     @Test fun `open() creates the store, and reopens it with its documents`(@TempDir dir: File) {
         val file = File(dir, "db")
-        val id = MvstoreUMN.open(file, JavaDocumentSerializer, AutoTypeResolver).use { it.create("doc") }
-        MvstoreUMN.open(file, JavaDocumentSerializer, AutoTypeResolver).use { expect("doc") { it.get(id, String::class) } }
+        val id = NodeStore.open(file, JavaDocumentSerializer, AutoTypeResolver).use { it.documents.create("doc") }
+        NodeStore.open(file, JavaDocumentSerializer, AutoTypeResolver).use { expect("doc") { it.documents.get(id, String::class) } }
     }
 
     @Nested inner class Umn08Store {
@@ -78,8 +78,8 @@ class MvstoreUMNTest {
         @Test fun `its documents are logged as unread, and stay in ROOT`() {
             val store = storeWithRoot(2)
             val err = stderrOf {
-                MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver).use { umn ->
-                    expect(true) { umn.isEmpty() }
+                NodeStore(store, JavaDocumentSerializer, AutoTypeResolver).use { node ->
+                    expect(true) { node.documents.isEmpty() }
                     expect(2) { store.openMap<UUID, ByteArray>("ROOT").size }
                 }
             }
@@ -87,7 +87,7 @@ class MvstoreUMNTest {
         }
 
         @Test fun `a migrated store's emptied ROOT logs nothing`() {
-            val err = stderrOf { MvstoreUMN(storeWithRoot(0), JavaDocumentSerializer, AutoTypeResolver).close() }
+            val err = stderrOf { NodeStore(storeWithRoot(0), JavaDocumentSerializer, AutoTypeResolver).close() }
             expect(false) { "UMN 0.8 store" in err }
         }
     }

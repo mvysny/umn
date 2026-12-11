@@ -1,9 +1,7 @@
 package compat;
 
 import com.gitlab.mvysny.umn.core.LogRecord;
-import com.gitlab.mvysny.umn.core.MvstoreUMN;
 import com.gitlab.mvysny.umn.proxyclient.AbstractMessage;
-import org.h2.mvstore.MVStore;
 
 import java.io.File;
 import java.io.IOException;
@@ -66,17 +64,9 @@ public final class Golden {
 
     /**
      * The record a node writes for a document it had before it first synced, its bytes taken from the store itself.
-     * {@code MvstoreUMN} is internal to HEAD's UMN, which Java doesn't enforce.
      */
     private static LogRecord.DocumentCreated2 populated() {
-        MVStore store = new MVStore.Builder().open();
-        try {
-            MvstoreUMN umn = new MvstoreUMN(store, Schema.SERIALIZER, Schema.TYPES);
-            umn.create(new Category("Home"), POPULATED_ID);
-            return new LogRecord.DocumentCreated2(umn.findSerialized(POPULATED_ID), POPULATED_ID);
-        } finally {
-            store.close();
-        }
+        return new LogRecord.DocumentCreated2(UmnApi.serialized(new Category("Home")), POPULATED_ID);
     }
 
     private Golden() {

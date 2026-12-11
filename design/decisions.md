@@ -231,7 +231,7 @@ rewrites and moves chunks whenever it projects the file under 90 % full; it comp
 100 000-chunk test store within seconds (`R_mvstore_idle_compaction`). It keeps H2's default
 `autoCommitBufferSize` too, 16 MB on a phone: at 256 KB the idle writer can't move the chunks of a
 store an older H2 bloated, and a first sync's pull runs about 10× longer
-(`R_mvstore_store_growth`). So {MvstoreUMN} offers no compaction. Why not one on the app's start:
+(`R_mvstore_store_growth`). So {NodeStore} offers no compaction. Why not one on the app's start:
 a full rewrite blocks the start for as long as it runs, and a phone app can't wait. Why not on a timer beside the sync: the writer already does
 that, and a call can't do better, since freeing the emptied chunks at once would pull them from
 under readers on an older version (`R_mvstore_compact_concurrency`). The proxy server turns
@@ -250,7 +250,7 @@ it was measured once, on production's data (`R_mvstore_store_growth`).
 1.4.197 and 1.4.198 left pages counted live that no map reaches. Each pins its chunk for good, and
 1.4.200's writer then rewrites the store for as long as it is open (`R_mvstore_197_meta_leak`,
 `R_mvstore_removemap_leaks`).
-Only a copy drops them, and the copy needs the file closed, so {MvstoreUMN.open} drops them before
+Only a copy drops them, and the copy needs the file closed, so {NodeStore.open} drops them before
 it opens the store (`D_open_through_umn`). It walks every map's tree and copies only if a chunk
 counts more live bytes than its maps reach; either way it marks the file checked in meta. Why not
 copy on every start, as the proxy server does (`D_compact_on_startup`): a phone starts often, a
@@ -270,10 +270,10 @@ one. Why not adopt a non-empty one as built: its holes, stale keys and the docum
 unindexed, would stay for good. A document whose keys
 throw is logged and skipped: failing the open would lock the app out of its data. An index once
 built is never rebuilt, so a changed `keyGetter` or key type takes a new name; a name no longer
-passed is cleared, through `MvstoreUMN.dropUtilityMap()`, which decodes no key, so the old key
+passed is cleared, through `NodeStore.dropUtilityMap()`, which decodes no key, so the old key
 class may then be deleted (`R_mvstore_clear_reads_no_key`). A clear that fails is logged and
 retried on the next open, for the same reason. The names to clear come from listing the `INDEX2_`
-maps (`MvstoreUMN.utilityMapNames()`, `D_store_owns_utility_maps`), not from the state alone: a
+maps (`NodeStore.utilityMapNames()`, `D_store_owns_utility_maps`), not from the state alone: a
 store 0.17 or older last opened records no index, so an index renamed at its first open on 0.18 or later would
 keep its old map for good. Why not have the app name the old indices to drop: it would list them
 for as long as such a store may open, practically forever. Why list on every open, though only a first open on 0.18 or later
@@ -284,12 +284,12 @@ entry per map.
 
 A utility map holds UMN's own state: index entries and their build state, the outgoing buffer, the
 log pointer. On {UMN}, every wrapper forwarded three methods to its delegate, an app could open or
-drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreUMN} owns them,
+drop UMN's maps by name, and the interface carried H2's `DataType`. So {NodeStore} owns them,
 through internal methods {Indices} and the sync call on the store they hold. UMN migrates its maps itself, as
 {Indices} drops the map of an index no longer passed (`D_build_index_on_open`), so an app never
 names one. Why not on the {UMN} facade: {Indices} and the sync never see it. Why not keep them public for an app's own node-local map: no app
 keeps one, and one can keep it in a store of its own. The cost: {Indices} and the sync run
-only over an {MvstoreUMN}, which `UMN.open()` opens (`D_one_facade`).
+only over a {NodeStore}, which `UMN.open()` opens (`D_one_facade`).
 
 ## D_open_through_umn — Why does an app open its store through `UMN.open()` rather than build the `MVStore` itself?
 
@@ -307,7 +307,7 @@ migration included.
 ## D_one_facade — Why does an app open one `UMN` rather than stack the wrappers itself?
 
 An app opens one {UMN}, a class, with what it keeps beside the documents:
-`UMN.open(file, …) { indices(…); sync { … } }`. The store, {Indices} and the sync are internal,
+`UMN.open(file, …) { indices(…); sync { … } }`. {NodeStore}, {Indices} and the sync are internal,
 and the facade runs every write itself, under one lock: the document, its index entries, then its
 record, so threads changing one document record it in the order they store it. A record pulled
 from the global log it applies unrecorded ({UMN.applyPulled}). Why not let the app stack wrappers,

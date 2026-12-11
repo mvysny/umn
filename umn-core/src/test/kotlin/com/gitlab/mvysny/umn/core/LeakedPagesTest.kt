@@ -121,11 +121,11 @@ class LeakedPagesTest {
     }
 
     @Test
-    fun `MvstoreUMN's open() drops the leaked page before it opens the store`() {
+    fun `NodeStore's open() drops the leaked page before it opens the store`() {
         write()
         leak()
 
-        MvstoreUMN.open(file, JavaDocumentSerializer, AutoTypeResolver).close()
+        NodeStore.open(file, JavaDocumentSerializer, AutoTypeResolver).close()
         expect(0L) { leaks().leakedBytes }
         assertTrue(checked())
     }

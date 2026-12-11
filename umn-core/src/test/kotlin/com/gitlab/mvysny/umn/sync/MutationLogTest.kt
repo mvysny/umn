@@ -14,10 +14,10 @@ import kotlin.test.expect
 
 class MutationLogTest {
     @Nested inner class InMemory : MutationLogTestBattery() {
-        override fun newStorage(): MvstoreUMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+        override fun newStorage(): NodeStore = NodeStore.inMemory(JavaDocumentSerializer, AutoTypeResolver)
     }
     @Nested inner class OnMvstore : MutationLogTestBattery() {
-        override fun newStorage(): MvstoreUMN = createMvstoreUMN()
+        override fun newStorage(): NodeStore = createNodeStore()
     }
 
     @Nested inner class KillMidPopulation {
@@ -29,17 +29,17 @@ class MutationLogTest {
          * makes, then the kill.
          * @return the documents' IDs.
          */
-        private fun killMidPopulation(populate: (MvstoreUMN) -> Unit): List<UUID> {
+        private fun killMidPopulation(populate: (NodeStore) -> Unit): List<UUID> {
             val store = MVStore.Builder().fileName(file.path).autoCommitDisabled().open()
-            val node = KilledMidWalk(store, after = 50)
-            val ids = (1..100).map { node.create("doc $it") }
+            val node = NodeStore(store, KilledMidWalk(store, after = 50))
+            val ids = (1..100).map { node.documents.create("doc $it") }
             node.commit()
             assertFailsWith<KilledException> { populate(node) }
             store.closeImmediately()
             return ids
         }
 
-        private fun bufferedIds(forceRepopulate: Boolean = false): Set<UUID> = createMvstoreUMN(file.path).use { reopened ->
+        private fun bufferedIds(forceRepopulate: Boolean = false): Set<UUID> = createNodeStore(file.path).use { reopened ->
             MutationLog(reopened, "OUTGOING_BUFFER", JavaDocumentSerializer, forceRepopulate).drain().map { it.id }.toSet()
         }
 
@@ -49,20 +49,20 @@ class MutationLogTest {
         }
 
         @Test fun `the next open repopulates every document, after a kill mid-repopulation`() {
-            createMvstoreUMN(file.path).use { MutationLog(it, "OUTGOING_BUFFER", JavaDocumentSerializer, false).drain() }
+            createNodeStore(file.path).use { MutationLog(it, "OUTGOING_BUFFER", JavaDocumentSerializer, false).drain() }
             val ids = killMidPopulation { MutationLog(it, "OUTGOING_BUFFER", JavaDocumentSerializer, true) }
             expect(ids.toSet()) { bufferedIds() }
         }
 
         @Test fun `a kill right after the population keeps it`() {
             val store = MVStore.Builder().fileName(file.path).autoCommitDisabled().open()
-            val node = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
-            node.create("doc")
+            val node = NodeStore(store, JavaDocumentSerializer, AutoTypeResolver)
+            node.documents.create("doc")
             MutationLog(node, "OUTGOING_BUFFER", JavaDocumentSerializer, false)
             store.closeImmediately()
 
             var populated = false
-            createMvstoreUMN(file.path).use { MutationLog(it, "OUTGOING_BUFFER", JavaDocumentSerializer, false) { populated = true } }
+            createNodeStore(file.path).use { MutationLog(it, "OUTGOING_BUFFER", JavaDocumentSerializer, false) { populated = true } }
             expect(false) { populated }
         }
     }
@@ -71,13 +71,15 @@ class MutationLogTest {
 internal class KilledException : RuntimeException("simulated kill")
 
 /**
- * A store whose walk over its documents [commit]s after the [after]th, then throws [KilledException].
+ * Documents whose walk commits the [store] after the [after]th, then throws [KilledException]:
+ * `NodeStore(store, KilledMidWalk(store, after = 50))`.
  */
-internal class KilledMidWalk(store: MVStore, private val after: Int) : MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver) {
+internal class KilledMidWalk(private val store: MVStore, private val after: Int) :
+    DocumentMap(store, JavaDocumentSerializer, AutoTypeResolver) {
     override fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> =
         super.getSequenceOfSerializedDocs().withIndex().map { (index, doc) ->
             if (index == after) {
-                commit()
+                store.commit()
                 throw KilledException()
             }
             doc
@@ -91,41 +93,41 @@ abstract class MutationLogTestBattery {
     /**
      * Returns a new empty storage.
      */
-    internal abstract fun newStorage(): MvstoreUMN
+    internal abstract fun newStorage(): NodeStore
 
-    private lateinit var storage: MvstoreUMN
+    private lateinit var storage: NodeStore
     @BeforeEach fun createStorage() { storage = newStorage() }
     @AfterEach fun closeStorage() { storage.close() }
     private fun mutationLog(forceRepopulate: Boolean = false) =
         MutationLog(storage, "MUTATION_LOG", JavaDocumentSerializer, forceRepopulate)
     @Nested inner class InitialPopulation {
         @Test fun `initial population ignores deleted documents`() {
-            storage.delete(storage.create("kvak"))
+            storage.documents.delete(storage.documents.create("kvak"))
             val log = mutationLog()
             expect(listOf()) { log.drain() }
         }
         @Test fun `drain cleans the log`() {
-            val id = storage.create("kvak")
-            storage.update(id, "foo")
+            val id = storage.documents.create("kvak")
+            storage.documents.update(id, "foo")
             val log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("foo", AutoTypeResolver.toType(String::class), id))) { log.drain() }
             expect(listOf()) { log.drain() }
         }
         @Test fun `initial population does not pick document updates`() {
-            val id = storage.create("kvak")
-            storage.update(id, "foo")
+            val id = storage.documents.create("kvak")
+            storage.documents.update(id, "foo")
             val log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("foo", AutoTypeResolver.toType(String::class), id))) { log.drain() }
         }
         @Test fun `initial population runs only once`() {
-            val id = storage.create("kvak")
+            val id = storage.documents.create("kvak")
             var log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("kvak", AutoTypeResolver.toType(String::class), id))) { log.drain() }
             log = mutationLog()
             expect(listOf()) { log.drain() }
         }
         @Test fun `repopulation causes log to be populated two times`() {
-            val id = storage.create("kvak")
+            val id = storage.documents.create("kvak")
             var log = mutationLog()
             expect(listOf(LogRecord.DocumentCreated("kvak", AutoTypeResolver.toType(String::class), id))) { log.drain() }
             log = mutationLog(forceRepopulate = true)

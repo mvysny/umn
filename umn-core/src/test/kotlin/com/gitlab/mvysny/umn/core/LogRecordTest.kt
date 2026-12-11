@@ -7,7 +7,7 @@ import kotlin.test.expect
 
 class LogRecordTest {
     private val stringType = AutoTypeResolver.toType(String::class)
-    private val store = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+    private val store = NodeStore.inMemory(JavaDocumentSerializer, AutoTypeResolver)
     private val umn = UMN.open(store)
     private fun LogRecord.roundTrip(): LogRecord? =
         LogRecord.fromByteArray(toByteArray(JavaDocumentSerializer), JavaDocumentSerializer, AutoTypeResolver)
@@ -23,7 +23,7 @@ class LogRecordTest {
 
     @Test fun `DocumentCreated2 deserializes as DocumentCreated`() {
         val id = umn.create("kvak")
-        val record = LogRecord.DocumentCreated2(store.findSerialized(id)!!, id)
+        val record = LogRecord.DocumentCreated2(store.documents.findSerialized(id)!!, id)
         expect(LogRecord.DocumentCreated("kvak", stringType, id)) { record.roundTrip() }
         assertFailsWith<IllegalStateException> { umn.applyPulled(record) }
     }

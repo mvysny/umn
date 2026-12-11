@@ -1,7 +1,9 @@
 package compat;
 
+import com.gitlab.mvysny.umn.core.DocumentMap;
 import com.gitlab.mvysny.umn.core.IndexDef;
 import com.gitlab.mvysny.umn.core.IndexImpl;
+import com.gitlab.mvysny.umn.core.NodeStore;
 import com.gitlab.mvysny.umn.core.UMN;
 import com.gitlab.mvysny.umn.sync.GlobalLogClient;
 import kotlin.Unit;
@@ -13,6 +15,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * What {@link Node} needs that UMN 0.15 and HEAD spell differently: opening a node file the way Aedict does (aedict-common's
@@ -71,5 +74,21 @@ final class UmnApi {
      */
     void startSync() {
         umn.getSyncer().start();
+    }
+
+    /**
+     * The bytes a node's store holds for {@code document}, as a {@code DocumentCreated2} record carries them.
+     * {@code NodeStore} and {@code DocumentMap} are internal to HEAD's UMN, which Java doesn't enforce.
+     */
+    static byte[] serialized(Object document) {
+        MVStore store = new MVStore.Builder().open();
+        try {
+            DocumentMap documents = new NodeStore(store, Schema.SERIALIZER, Schema.TYPES).getDocuments();
+            UUID id = new UUID(0, 0);
+            documents.create(document, id);
+            return documents.findSerialized(id);
+        } finally {
+            store.close();
+        }
     }
 }

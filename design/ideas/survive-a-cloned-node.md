@@ -16,7 +16,7 @@ production with a test user, two emulators (Aedict's `D_backup_settings_only` ha
 3. Node B is started from the copy. Its `__CURRENT_LOG_PTR` is where A's was at the copy, and its
    buffer still holds the four records, so it pushes them a second time.
 4. The log now reads: create C, create 1, create 2, create T, update C, delete 2, create C,
-   create 1, create 2, create T. `MvstoreUMN.create(document, id)` is `putIfAbsent`: the second
+   create 1, create 2, create T. `DocumentMap.create(document, id)` is `putIfAbsent`: the second
    create C is ignored and the rename survives, but **item 2 comes back on every node**, and on
    every node that ever replays this log from 0.
 
@@ -49,7 +49,7 @@ still in use; `adb backup`/restore or a root backup app; a user copying the app'
 
 ## Scenarios to reproduce in one JVM
 
-Two or three `MvstoreUMN` nodes syncing through an in-process log (`MVStoreGlobalLog` or
+Two or three `UMN` nodes syncing through an in-process log (`MVStoreGlobalLog` or
 `InMemoryGlobalLog`); a clone is a copy of a node's MVStore file, or a reopened store over a copied
 byte array. Fast enough to run in `umn-core:test`; a battery in `umn-sync-tester` if every
 `GlobalLogClient` should pass them.

@@ -35,7 +35,7 @@ restore then land past every position, and every node receives them.
 - **Server-only, so it covers old apps too.** It needs only an upgraded server.
 - A null record already means a hole on the wire (`OnLogRecord(null)`, which the puller counts
   without applying), but a client older than 0.15 can't read one (`Messages.kt`). Safer:
-  `DocumentDeleted` of a random UUID. `MvstoreUMN.delete()` is `map.remove()`, a no-op for a
+  `DocumentDeleted` of a random UUID. `DocumentMap.delete()` is `map.remove()`, a no-op for a
   missing ID. `Q_noop_record`.
 - **Not enough alone.** A node that connects late finds the log already grown past its
   position by its siblings, and silently skips the records between. Without an identity per

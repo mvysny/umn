@@ -16,9 +16,9 @@ abstract class IndicesTestBattery {
     /**
      * Returns a new empty storage; every test opens a [UMN] over its own.
      */
-    internal abstract fun newStorage(): MvstoreUMN
+    internal abstract fun newStorage(): NodeStore
 
-    private fun open(storage: MvstoreUMN, defs: Set<IndexDef<*, *, *>>): UMN = UMN.open(storage) { indices(defs) }
+    private fun open(storage: NodeStore, defs: Set<IndexDef<*, *, *>>): UMN = UMN.open(storage) { indices(defs) }
 
     /**
      * The record of [document] created under [id] on another node, as the puller applies it.
@@ -670,14 +670,14 @@ abstract class IndicesTestBattery {
             assertFailsWith<RuntimeException> { umn.create("bad") }
             val id = UUID.randomUUID()
             assertFailsWith<RuntimeException> { umn.applyPulled(created("bad", id)) }
-            expect(true) { storage.isEmpty() }
+            expect(true) { storage.documents.isEmpty() }
             expect(true) { umn.index(idxIdentity).isEmpty() }
         }
 
         @Test fun `update() writes nothing`() {
             val id = umn.create("good")
             assertFailsWith<RuntimeException> { umn.update(id, "bad") }
-            expect("good") { storage.get(id, String::class) }
+            expect("good") { storage.documents.get(id, String::class) }
             expect(id to "good") { umn.index(idxIdentity).findFirstDoc(For.Key("good")) }
             expect(null) { umn.index(idxIdentity).findFirstDoc(For.Key("bad")) }
         }
@@ -685,7 +685,7 @@ abstract class IndicesTestBattery {
         @Test fun `delete() writes nothing`() {
             val id = open(storage, setOf(idxIdentity)).create("bad")
             assertFailsWith<RuntimeException> { umn.delete(id) }
-            expect("bad") { storage.get(id, String::class) }
+            expect("bad") { storage.documents.get(id, String::class) }
             expect(id to "bad") { umn.index(idxIdentity).findFirstDoc(For.Key("bad")) }
         }
     }
@@ -703,14 +703,14 @@ abstract class IndicesTestBattery {
             assertFailsWith<RuntimeException> { umn.create("bad") }
             val id = UUID.randomUUID()
             assertFailsWith<RuntimeException> { umn.applyPulled(created("bad", id)) }
-            expect(true) { storage.isEmpty() }
+            expect(true) { storage.documents.isEmpty() }
             expect(true) { umn.index(idxIdentity).isEmpty() }
         }
 
         @Test fun `update() writes nothing`() {
             val id = umn.create("good")
             assertFailsWith<RuntimeException> { umn.update(id, "bad") }
-            expect("good") { storage.get(id, String::class) }
+            expect("good") { storage.documents.get(id, String::class) }
             expect(id to "good") { umn.index(idxIdentity).findFirstDoc(For.Key("good")) }
             expect(null) { umn.index(idxIdentity).findFirstDoc(For.Key("bad")) }
         }
@@ -718,7 +718,7 @@ abstract class IndicesTestBattery {
         @Test fun `delete() writes nothing`() {
             val id = open(storage, setOf(idxIdentity)).create("bad")
             assertFailsWith<RuntimeException> { umn.delete(id) }
-            expect("bad") { storage.get(id, String::class) }
+            expect("bad") { storage.documents.get(id, String::class) }
             expect(id to "bad") { umn.index(idxIdentity).findFirstDoc(For.Key("bad")) }
         }
     }
@@ -752,7 +752,7 @@ abstract class IndicesTestBattery {
 
         @Test fun `an index with entries but no build state is rebuilt`() {
             val id = open(storage, setOf(idxIdentity)).create("a")
-            val unindexed = storage.create("bb")
+            val unindexed = storage.documents.create("bb")
             indexStore("identity").put("stale", arrayOf(UUID.randomUUID()))
             indexState.clear()
             val umn = open(storage, setOf(idxIdentity))
@@ -935,20 +935,20 @@ class IndicesTest {
         val unreadable = object : DocumentSerializer by JavaDocumentSerializer {
             override fun <T : Any> deserialize(clazz: KClass<T>, din: DataInputStream): T = throw RuntimeException("simulated")
         }
-        val storage = MvstoreUMN.inMemory(unreadable, AutoTypeResolver)
+        val storage = NodeStore.inMemory(unreadable, AutoTypeResolver)
         val umn = UMN.open(storage)
         val id = umn.create("kvak")
         umn.update(id, "foo")
         umn.delete(id)
-        expect(false) { storage.exists(id) }
+        expect(false) { storage.documents.exists(id) }
     }
 
     @Nested inner class IndexTests {
         @Nested inner class InMemory : IndicesTestBattery() {
-            override fun newStorage(): MvstoreUMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+            override fun newStorage(): NodeStore = NodeStore.inMemory(JavaDocumentSerializer, AutoTypeResolver)
         }
         @Nested inner class OnMvstore : IndicesTestBattery() {
-            override fun newStorage(): MvstoreUMN = createMvstoreUMN()
+            override fun newStorage(): NodeStore = createNodeStore()
         }
     }
 }

@@ -38,11 +38,11 @@ import kotlin.reflect.KClass
  * @param indices pass the same set on every open: an index left out has its entries cleared, and is built anew once passed again.
  */
 internal class Indices(
-    private val store: MvstoreUMN,
+    private val store: NodeStore,
     indices: Set<IndexDef<*, *, *>>,
     private val dropUtilityMap: (String) -> Unit, // a parameter so that a test can make it fail
 ) {
-    constructor(store: MvstoreUMN, indices: Set<IndexDef<*, *, *>>) : this(store, indices, store::dropUtilityMap)
+    constructor(store: NodeStore, indices: Set<IndexDef<*, *, *>>) : this(store, indices, store::dropUtilityMap)
 
     /**
      * Maps index name to the index implementor.
@@ -94,9 +94,9 @@ internal class Indices(
         indices.forEach { it.clear() }
         val builders = indices.map { it.Builder() }
         var count = 0
-        for (id in store.getSequenceOfIDs()) {
+        for (id in store.documents.getSequenceOfIDs()) {
             val document = try {
-                store.find(id, Any::class)
+                store.documents.find(id, Any::class)
             } catch (e: Exception) {
                 log.error("Building indices $names: skipping document $id, which fails to load", e)
                 null
@@ -204,7 +204,7 @@ public class IndexDef<K : Comparable<K>, D : Any, V : Any>(
     override fun hashCode(): Int = name.hashCode()
     override fun toString(): String = "IndexDef(name='$name')"
 
-    internal fun toImpl(store: MvstoreUMN): IndexImpl<K, D, V> = IndexImpl(store, this)
+    internal fun toImpl(store: NodeStore): IndexImpl<K, D, V> = IndexImpl(store, this)
 
     public companion object {
         /**
@@ -227,7 +227,7 @@ public class IndexDef<K : Comparable<K>, D : Any, V : Any>(
  * @property V the type of documents referenced by the keys.
  */
 public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
-    private val store: MvstoreUMN,
+    private val store: NodeStore,
     public val def: IndexDef<K, D, V>,
 ) {
 
@@ -335,9 +335,9 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
         val result = mutableMapOf<UUID, V>()
         var currentIndex = 0
         getSequenceOfIDs(forKeys).forEach { id ->
-            if (!result.containsKey(id) && store.exists(id)) {
+            if (!result.containsKey(id) && store.documents.exists(id)) {
                 if (currentIndex in page) {
-                    val doc = store.find(id, def.valueType)
+                    val doc = store.documents.find(id, def.valueType)
                     if (doc != null) result[id] = doc
                 }
                 currentIndex++
@@ -457,7 +457,7 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
      * @param forKeys only consider documents mapped to these keys.
      */
     public fun getSequenceOfDocs(forKeys: For<K>): Sequence<Pair<UUID, V>> = getSequenceOfIDs(forKeys).mapNotNull { id ->
-        val doc = store.find(id, def.valueType)
+        val doc = store.documents.find(id, def.valueType)
         if (doc == null) null else id to doc
     }
 
@@ -478,7 +478,7 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
      * Private since the sequence reflects modifications.
      */
     private fun getDescSequenceOfDocs(forKeys: For<K>): Sequence<Pair<UUID, V>> = getDescSequenceOfIDs(forKeys).mapNotNull { id ->
-        val doc = store.find(id, def.valueType)
+        val doc = store.documents.find(id, def.valueType)
         if (doc == null) null else id to doc
     }
 

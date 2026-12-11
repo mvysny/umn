@@ -56,7 +56,7 @@ private object GoneKeyWriter : DataType {
 }
 
 /**
- * [Indices] clearing a dropped index whose key class is gone, through [MvstoreUMN.dropUtilityMap].
+ * [Indices] clearing a dropped index whose key class is gone, through [NodeStore.dropUtilityMap].
  */
 class DroppedIndexTest {
     private val file: String = File.createTempFile("dropped-index", ".mv").absolutePath
@@ -94,7 +94,7 @@ class DroppedIndexTest {
         // else every chunk counts as young, wholly live
         store.retentionTime = 0
         val before = store.chunksFillRate
-        MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver).use { storage ->
+        NodeStore(store, JavaDocumentSerializer, AutoTypeResolver).use { storage ->
             Indices(storage, setOf())
             expect(null) { storage.openUtilityMap<String, Boolean>("INDEX_STATE").find("gone") }
             // the chunks count the drop once stored, as any write
