@@ -519,9 +519,9 @@ to other nodes. However, this is done only once.
 It's important to remember that:
 - If you used UMN without syncing capabilities in your app, it is OK to add sync support: simply pass `sync` to
 `UMN.open()` from then on.
-- However, if you decide to remove syncing capabilities by no longer passing `sync`, any further changes will never be
-picked up by the syncer. Never do that, or your node will never sync changes, even if you decide to
-re-enable sync later on.
+- Once passed, pass it on every open: `UMN.open()` throws on a store that once opened with sync, as the changes made
+without it would never be sent, even if you re-enabled sync later on. To pause syncing, keep passing `sync` and leave
+`umn.syncer` stopped: the changes wait in the outgoing buffer until it starts. A read-only store opens without `sync`.
 
 ### Switching To Another Global Log
 

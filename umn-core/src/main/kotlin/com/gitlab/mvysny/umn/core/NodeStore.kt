@@ -36,6 +36,8 @@ internal class NodeStore(private val mvStore: MVStore, val documents: DocumentMa
         mvStore.close()
     }
 
+    val isReadOnly: Boolean get() = mvStore.isReadOnly
+
     /**
      * Guards [openUtilityMap] and [dropUtilityMap]: MVStore's `openMap()` isn't atomic while the map doesn't exist yet. Two
      * threads creating one map get a map each, and what is written through the one whose name binding loses is orphaned.

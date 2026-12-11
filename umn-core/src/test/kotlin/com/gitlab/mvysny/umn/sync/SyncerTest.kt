@@ -517,9 +517,11 @@ class SyncerTest {
         }
 
         @Test fun `a batch over a UMN that doesn't sync commits as it returns`() {
-            val plain = UMN.open(store, JavaDocumentSerializer, AutoTypeResolver)
-            plain.batch { plain.create("a") }
-            expect(false) { store.hasUnsavedChanges() }
+            val plainStore = MVStore.Builder().fileName(File(dir, "plain").path).autoCommitDisabled().open()
+            UMN.open(plainStore, JavaDocumentSerializer, AutoTypeResolver).use { plain ->
+                plain.batch { plain.create("a") }
+                expect(false) { plainStore.hasUnsavedChanges() }
+            }
         }
     }
 

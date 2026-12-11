@@ -25,8 +25,8 @@ import kotlin.reflect.KClass
  * umn.syncer.start()
  * ```
  *
- * Open it the same way every time: an index left out has its entries cleared, and the changes made while opened without
- * its sync are never sent.
+ * Open it the same way every time: an index left out has its entries cleared, and a store once opened with sync refuses
+ * an open without it ([Options.sync]).
  *
  * Thread-safe.
  */
@@ -225,6 +225,10 @@ public class UMN private constructor(
          * record. A power cut may still lose it, as H2 doesn't sync the file to disk (`R_kill_vs_crash`). Many changes in a
          * row commit once with [UMN.batch].
          *
+         * Once given, give it on every open: a store once opened with sync throws on an open without it, which would never
+         * send the changes it made (`D_refuse_dropped_sync`). To pause syncing, leave [UMN.syncer] stopped: the changes wait
+         * for it. A read-only store opens without it, as it can't change.
+         *
          * @param clientProvider creates a client, not started yet, whenever the syncer connects: on [Syncer.start], and
          * after a failed connection, past a back-off. The syncer closes the client when it stops, or when its connection
          * fails. Called on the syncer's own thread, as are the client's methods.
@@ -258,7 +262,8 @@ public class UMN private constructor(
          * A store UMN 0.8 wrote opens empty: its untyped documents stay unread in the `ROOT` map, and every open logs an
          * ERROR.
          *
-         * @throws IllegalStateException if H2 can't open the file, say another process holds its lock.
+         * @throws IllegalStateException if H2 can't open the file, say another process holds its lock, or the store once
+         * opened with sync and [options] give none ([Options.sync]).
          */
         public fun open(file: File, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                         options: Options.() -> Unit = {}): UMN {
@@ -283,6 +288,7 @@ public class UMN private constructor(
          * Never open two over one store: their syncers would share the outgoing buffer, and send every change twice.
          *
          * @param store closed by [close], or when this throws.
+         * @throws IllegalStateException if [store] once opened with sync and [options] give none ([Options.sync]).
          */
         public fun open(store: MVStore, serializer: DocumentSerializer, typeToClassResolver: TypeToClassResolver,
                         options: Options.() -> Unit = {}): UMN {
@@ -294,6 +300,10 @@ public class UMN private constructor(
          */
         internal fun open(store: NodeStore, options: Options.() -> Unit = {}): UMN = try {
             val opts = Options().apply(options)
+            check(opts.clientProvider != null || store.isReadOnly || !Syncer.everOpenedOn(store)) {
+                "This store once opened with sync, and its changes made without it would never be sent: pass UMN.open() " +
+                        "its sync { }, and to pause syncing, leave the syncer stopped"
+            }
             UMN(store, Indices(store, opts.indices), opts)
         } catch (t: Throwable) {
             // else the file stays locked until the JVM exits

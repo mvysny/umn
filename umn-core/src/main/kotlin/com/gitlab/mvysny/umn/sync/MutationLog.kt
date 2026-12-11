@@ -126,5 +126,14 @@ internal class MutationLog(
     public companion object {
         @JvmStatic
         private val log = LoggerFactory.getLogger(MutationLog::class.java)
+
+        /**
+         * Whether the buffer [bufferName] in [store] is populated, as a [MutationLog] leaves it once constructed; creates
+         * no map.
+         */
+        internal fun isPopulated(store: NodeStore, bufferName: String): Boolean {
+            val marker = "$bufferName-marker"
+            return marker in store.utilityMapNames() && store.openUtilityMap<String, Boolean>(marker).find("isPopulated") != null
+        }
     }
 }

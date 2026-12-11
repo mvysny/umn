@@ -157,7 +157,7 @@ abstract class WriterReaderTestBattery(private val readerCount: Int) {
 /**
  * Tests a more realistic scenario with n equivalent nodes, starting off a different state: adding sync
  * to already existing UMN databases syncs their documents. Run it like [WriterReaderTestBattery]; it opens
- * its nodes itself, each in a file of its own, reopened with sync and without.
+ * its nodes itself, each in a file of its own, first without sync, then reopened with it.
  * @param nodeCount number of nodes, 2 or higher
  * @param awaitSync after starting the sync, expect that a full sync will take at most this amount of milliseconds.
  */
@@ -186,17 +186,15 @@ abstract class SyncTestBattery(private val nodeCount: Int, private val awaitSync
     }
     @AfterEach fun closeNodes() { nodes.forEach { it.close() } }
 
+    /**
+     * Reopens the nodes with sync, for good: a node once opened with sync refuses an open without it.
+     */
     private fun withSync(awaitSync: Long, block: ()->Unit) {
         nodes.forEach { it.close() }
         nodes = files.map { open(it, sync = true) }
-        try {
-            // the sync runs in bg, wait a bit until all changes are distributed
-            Thread.sleep(awaitSync)
-            block()
-        } finally {
-            nodes.forEach { it.close() }
-            nodes = files.map { open(it, sync = false) }
-        }
+        // the sync runs in bg, wait a bit until all changes are distributed
+        Thread.sleep(awaitSync)
+        block()
     }
 
     @Test fun `create() propagates properly`() {
@@ -244,22 +242,6 @@ abstract class SyncTestBattery(private val nodeCount: Int, private val awaitSync
                 expect(listOf()) { node.getSequenceOfIDs().toList() }
                 expect(true) { node.isEmpty() }
             }
-        }
-    }
-
-    @Test fun `late sync syncs only once`() {
-        val id = nodes[0].create("foo")
-        withSync(awaitSync) {
-            nodes.forEach { it.get(id, String::class) }  // check that the change is propagated
-        }
-        Thread.sleep(200)
-        nodes[1].delete(id) // delete the document without telling sync. This is awful practice but allows us
-        // to check that sync will not resync all documents from all nodes again.
-        withSync(awaitSync) {
-            // not resynced
-            expect(false) { nodes[1].exists(id) }
-            // but the doc still exists on other node. This is an example of how to break sync.
-            expect("foo") { nodes[0].get(id, String::class) }
         }
     }
 }

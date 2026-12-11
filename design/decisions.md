@@ -329,3 +329,20 @@ whose `syncer` is never null: a second public type bought for what the throw giv
 run. The cost: the `open()` taking an `MVStore`, for tests and tools (`D_open_through_umn`), lets
 two nodes share a store, and their syncers its outgoing buffer, which the file-taking `open()`
 can't, as H2's lock fails a second open of one file even within one JVM (`UMNTest`).
+
+## D_refuse_dropped_sync — Why does a store once opened with sync refuse an open without it rather than log it or keep recording?
+
+Opened without sync, a node records nothing, and a later open with sync doesn't fill its outgoing
+buffer from the documents again, as the first one did: the changes made in between never leave
+the node. Another node gets an update only with the document's next change, as a record carries
+the whole document; a create never, as it skips an update of an ID it lacks; a delete never. And
+`forceRestartSync`, sending every document as created, repairs only the creates: another node
+skips a create of an ID it holds. So {UMN.open} throws when the outgoing buffer is populated and
+the open gives no sync, and pausing the sync means leaving {UMN.syncer} stopped, the changes
+waiting in the buffer, as Aedict does. A read-only store opens, as it can't change. Why not log an
+ERROR: on a phone nobody reads it, and the changes are lost all the same. Why not keep recording
+with no syncer: whether a change is recorded would hang on the store's history rather than on what
+`open()` was given, every write would commit (`D_commit_per_local_edit`), and an app that dropped
+sync for good would grow its buffer for good, silently. Why not an option to forget the sync now:
+no app drops it; it comes the day one does. The cost: a tool writing into an app's synced store
+passes a `sync` it never starts, and its changes go out once the app syncs.

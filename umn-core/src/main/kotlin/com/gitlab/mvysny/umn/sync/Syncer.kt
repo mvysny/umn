@@ -213,7 +213,7 @@ public class Syncer internal constructor(private val store: NodeStore,
     /**
      * buffer which stores outgoing changes until they are correctly transmitted over [GlobalLogClient] (produced by [clientProvider]).
      */
-    internal val mutationLog = MutationLog(store, "OUTGOING_BUFFER", store.documents.serializer, forceRestartSync) {
+    internal val mutationLog = MutationLog(store, OUTGOING_BUFFER, store.documents.serializer, forceRestartSync) {
         // a refilled buffer is for a new server, whose log starts at 0: `D_refill_rewinds`
         logPointer.put(false, null)
     }
@@ -439,5 +439,13 @@ public class Syncer internal constructor(private val store: NodeStore,
     public companion object {
         @JvmStatic
         private val log = LoggerFactory.getLogger(Syncer::class.java)
+
+        /**
+         * Whether [store] was ever opened with sync: its outgoing buffer then records every change, and an open with sync
+         * never fills it from the documents again.
+         */
+        internal fun everOpenedOn(store: NodeStore): Boolean = MutationLog.isPopulated(store, OUTGOING_BUFFER)
     }
 }
+
+private const val OUTGOING_BUFFER = "OUTGOING_BUFFER"

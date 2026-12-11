@@ -119,6 +119,32 @@ class UMNTest {
         }
     }
 
+    @Nested inner class OnceSynced {
+        @TempDir lateinit var dir: File
+        private val file: File get() = File(dir, "node.db")
+        private fun open(options: UMN.Options.() -> Unit = {}): UMN = UMN.open(file, JavaDocumentSerializer, AutoTypeResolver, options)
+        private fun openSynced(): UMN = open { sync { InMemoryGlobalLog().newClient() } }
+
+        @Test fun `an open without sync fails, and leaves the file closed`() {
+            openSynced().close()
+            assertFailsWith<IllegalStateException> { open() }
+            openSynced().close()
+        }
+
+        @Test fun `a read-only open without sync reads`() {
+            val id = openSynced().use { it.create("doc") }
+            UMN.open(MVStore.Builder().fileName(file.path).readOnly().open(), JavaDocumentSerializer, AutoTypeResolver).use { umn ->
+                expect("doc") { umn.get(id, String::class) }
+            }
+        }
+
+        @Test fun `a first open with sync killed before it filled the buffer opens without sync`() {
+            // the marker's map, created before the fill, its entry written after it
+            NodeStore.open(file, JavaDocumentSerializer, AutoTypeResolver).use { it.openUtilityMap<String, Boolean>("OUTGOING_BUFFER-marker") }
+            open().close()
+        }
+    }
+
     @Test fun `syncer fails when opened without sync`() {
         UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).use { umn ->
             assertFailsWith<IllegalStateException> { umn.syncer }
