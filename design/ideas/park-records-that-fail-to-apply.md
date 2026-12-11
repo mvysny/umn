@@ -130,7 +130,19 @@ applies. That's the "missed record" the owner prefers, and it's no longer silent
 
 ## Open questions
 
-- `Q_errors_from_app_code`: an `Error` escaping the puller crashes an Android app (above), so the
-  puller catches `Throwable` whatever parking does. A `StackOverflowError` from a `keyGetter` is
-  record-scoped too, an `OutOfMemoryError` isn't: should the wrapper take a `StackOverflowError`
-  as a rejection? Lean: yes, and every other `Error` stalls.
+- `Q_errors_from_app_code`: which `Error`s from the app's code to catch. An `Error` escaping the
+  puller crashes an Android app (above), and since the record stays next in line, it crashes it again
+  on every start: a crash loop until an update reaches the user, if one ever does. Lean, the owner
+  and Claude, 2026-12-11: around the app's calls only, where nothing is written yet, take any
+  `Throwable` as a rejection, parked and reported, except a `VirtualMachineError` other than
+  `StackOverflowError`; an `OutOfMemoryError` or `InternalError` propagates and crashes the app.
+  Elsewhere on the apply path, in the store or UMN's own code, an `Exception` stalls and an `Error`
+  propagates.
+  - Fail-fast assumes the restart is clean. Here the bad input is a stored record, a poison message,
+    and a dead-letter queue, which parking is, is how message queues handle one.
+  - Kotlin splits programming errors between the two by accident: `TODO()` throws an `Error`,
+    `error()` and `!!` throw `Exception`s.
+  - Crashing is the app's call, not the library's: it hears the error through the `Syncer`'s
+    status, and may report it as a non-fatal error or rethrow it.
+  - An `ExceptionInInitializerError` leaves its class unusable for the rest of the process, but a
+    restart may load it: the next start's retry covers both.
