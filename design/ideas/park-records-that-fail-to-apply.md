@@ -6,7 +6,8 @@ penalty. This is for 0.19.
 
 **On hold, the same day.** A storage failure recovers once the app restarts, and a deterministic one can be
 fixed quickly with an app update. The app can make sure its `keyGetter`s never throw. Aedict's replay of
-production's 710 logs (2.26 M records) under 0.18 failed on none. Revisit if a real stall shows up.
+production's 710 logs (2.26 M records) under 0.18 failed on none (`ProductionLogReplayTest` in
+`../aedict/aedict-common`). Revisit if a real stall shows up.
 
 ## What 0.18 does
 
@@ -28,6 +29,23 @@ so this node's own changes barely go out either (ce3ca63, `CHANGELOG.md` 0.18).
   class this app version doesn't know. If no update ever fixes it, that user's device stops syncing
   in both directions, permanently, and reconnects to the server every minute as long as the app
   runs.
+- **An `Error` from the app's code crashes an Android app.** The puller catches `Exception` only.
+  Through `ProxyClient`, a `keyGetter`'s `StackOverflowError` escapes `onMessage`; okhttp 4.12's
+  reader catches only `Exception`, and `RealCall`'s async `run()` cancels the call and rethrows
+  the error, uncaught, on the "OkHttp Dispatcher" thread. Reproduced on the JVM against an
+  in-process proxy server, 2026-12-11: the uncaught error, then `Offline(cause = null)` and a
+  reconnect a second, no stall back-off, the same error on each, nothing pushed; the record applied
+  once the `keyGetter` stopped throwing. Android's default handler kills the app on an uncaught
+  throwable on any thread (not tried on a device), so Aedict would crash each time the sync reaches
+  the record. It is fixable apart from parking: a puller catching `Throwable` stalls instead.
+- **A failing `valueIdGetter` leaves an index stale for good.** `IndexingUMN` runs every
+  `keyGetter` before writing the document, but the `valueIdGetter`s after it, in the index updates
+  `prepareUpdate` returns. One that throws leaves the document written, the indices before it
+  updated, its own and the rest not. Once fixed, the stalled record applies without an error and
+  leaves them stale: a retried update finds the new version already stored and moves no entry, a
+  retried create finds the document there and skips the indices. Reproduced 2026-12-11. A
+  `keyGetter` that throws writes nothing, on the new version or the stored one; on the stored one
+  it also blocks the document's delete, and by the same code its update, local ones included.
 
 The case for stalling, from ce3ca63: a skipped record is a lost change on that node (`D_reconnect_in_syncer`:
 "a skipped record is a lost change"), and a node never diverges if it waits. That's right for one
@@ -40,8 +58,12 @@ then reconnected every second, from the same pointer, and failed again. That was
 louder and with no cause. 0.15's `ProxyClient` never noticed the lost connection
 (`D_reconnect_in_syncer`), so sync was dead until the app restarted, then died on the same record
 again. So for Aedict, the only real user, a bad record has always stalled the sync. 0.18 made the
-stall visible and slower, not stricter. Worth confirming against the 0.15 sources before relying on
-it: `Q_015_stalled_too`.
+stall visible and slower, not stricter. The 0.15 sources (`umn-compat-0.15/repo`) confirm it: its
+puller applies with no `try`, straight from `ProxyClient.onMessage`; okhttp 3.12.2, Aedict's then,
+catches the `Exception` around its reader loop and fails the websocket (`RealWebSocket.connect()`),
+whose `onFailure` 0.15 only logs. `Syncer.start()` makes one client and never another, the pointer
+moves only after an apply, and every `send()` on the failed websocket returns false, so the node's
+own changes stopped too.
 
 ## The proposal: park, keep going, retry the parked ones later
 
@@ -58,6 +80,10 @@ pointer moves past it and the sync carries on in both directions.
 - **Retry the parked records** on every `Syncer.start()`, and so after every app update, which
   restarts the process. Retry them in log order, a whole ID's chain at a time. A chain that applies
   is removed. A chain that fails stays parked, cheaply, until the next start.
+- **A chain that never applies stays parked for good**, never dropped (the owner, 2026-12-11).
+  Only a programming error parks one, an index computation that throws, and the next release fixes
+  it; an I/O failure never parks, as it stalls the node instead. The bytes cost little and keep a
+  diagnosis possible.
 - **Park a record-scoped failure only; stall on a node-scoped one.** A failure belongs either to
   one record, the next document's record applying fine, or to the node, every record failing: a
   closed store (`R_mvstore_panic_closes`). A node failure stays on 0.18's path, the stall and the
@@ -70,6 +96,13 @@ pointer moves past it and the sync carries on in both directions.
   and park on that alone. An exception's type can't tell: MVStore reports an I/O failure as an
   `IllegalStateException`, and app code throws anything. This also ends the commit's misplaced
   blame above.
+- **A rejected record writes nothing.** Parking a half-applied record would leave its indices stale
+  for good, as a failing `valueIdGetter` does now. So the `valueIdGetter`s move before the write,
+  beside the `keyGetter`s: every apply passes the document's ID, so `prepareUpdate` can take it;
+  only the app's own `create(document)` learns its ID from the write.
+- **A refill clears `PARKED_RECORDS`**, since every record comes again: in the `Syncer`'s
+  `onPopulate`, beside the pointer's rewind (`D_refill_rewinds`). It runs before the commit that
+  precedes the buffer's marker, so a kill leaves both done or both redone.
 - **No quick retries.** A rejected record fails the same way every time under this app version,
   and a node failure outlasts any quick retry. The retry that can work is the next start's, after
   an app update: a newer app's document type applies then, and a deterministic bug stays parked,
@@ -97,20 +130,7 @@ applies. That's the "missed record" the owner prefers, and it's no longer silent
 
 ## Open questions
 
-- `Q_015_stalled_too`: did 0.15's `ProxyClient` really die on an apply failure? Read its
-  `onMessage` in the 0.15 sources (`umn-compat-0.15` pulls them). If so, the history above holds,
-  and with it the argument that parking is only ever gentler than what Aedict users ever had.
-- `Q_errors_from_app_code`: the puller catches `Exception`, so a `keyGetter` recursing forever
-  throws a `StackOverflowError` past it, into whatever thread the `GlobalLogClient` called it on. That one is
-  record-scoped too, an `OutOfMemoryError` isn't: should the wrapper catch `StackOverflowError`?
-- `Q_parked_index_state`: a parked `DocumentCreated` whose `keyGetter` throws leaves nothing
-  written (0.18 runs the `keyGetter` first), so the indices stay consistent. Check that a parked
-  `DocumentUpdated` leaves the old version indexed as it was.
-- `Q_parked_forever`: does a chain that never applies get dropped after a while, or does it stay
-  parked for good? It's bytes in a node-local map, so keeping it costs little and leaves a
-  diagnosis possible. Lean: keep it.
-- `Q_parked_and_forceRestartSync`: every refill of the outgoing buffer, `forceRestartSync`'s
-  included, rewinds the pointer to 0, in the `Syncer`'s `onPopulate` (`D_refill_rewinds`). Clear
-  `PARKED_RECORDS` there too, since every record comes again.
-- Aedict's data: `../aedict/aedict-common`'s `ProductionLogReplayTest` replays production's logs
-  under 0.18 and counts the failures. How many users that is decides how urgent 0.19 is.
+- `Q_errors_from_app_code`: an `Error` escaping the puller crashes an Android app (above), so the
+  puller catches `Throwable` whatever parking does. A `StackOverflowError` from a `keyGetter` is
+  record-scoped too, an `OutOfMemoryError` isn't: should the wrapper take a `StackOverflowError`
+  as a rejection? Lean: yes, and every other `Error` stalls.
