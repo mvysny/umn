@@ -8,7 +8,7 @@ time, here a node does.
 ## What happened in Aedict
 
 Aedict's Android cloud backup was about to include the UMN file. Its sync smoke test, against
-production with a test user, two emulators (Aedict's `design/ideas/allow-backups.md` has the run):
+production with a test user, two emulators (Aedict's `D_backup_settings_only` has the run):
 
 1. Node A, offline, creates a category and two items in it, and a tag: four records in its
    `__OUTGOING_BUFFER`. A's file is copied: the backup.
