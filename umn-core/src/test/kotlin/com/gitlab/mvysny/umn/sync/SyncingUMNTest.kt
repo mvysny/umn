@@ -315,6 +315,42 @@ class SyncingUMNTest {
         expect(60000L) { backoff.delayMillis(1000) }
     }
 
+    @Nested inner class Progress {
+        @TempDir lateinit var dir: File
+
+        @Test fun `pendingChanges counts the local changes the global log lacks`() {
+            MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer).use { umn ->
+                repeat(3) { umn.create("doc $it") }
+                expect(3L) { umn.syncer.pendingChanges }
+                umn.syncer.start()
+                expectAsync(0L) { umn.syncer.pendingChanges }
+                expect(3) { log.log.size }
+            }
+        }
+
+        @Test fun `pulledRecords counts the records applied, own echoes included, and carries over a restart`() {
+            val path = File(dir, "node").path
+            val other = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer, true)
+            try {
+                repeat(2) { other.create("other $it") }
+                createMvstoreUMN(path).syncing({ log.newClient() }, JavaDocumentSerializer).use { node ->
+                    expect(0L) { node.syncer.pulledRecords }
+                    node.create("own")
+                    node.syncer.start()
+                    expectAsync(3L) { node.syncer.pulledRecords }
+                }
+                other.create("other 2")
+                createMvstoreUMN(path).syncing({ log.newClient() }, JavaDocumentSerializer).use { node ->
+                    expect(3L) { node.syncer.pulledRecords }
+                    node.syncer.start()
+                    expectAsync(4L) { node.syncer.pulledRecords }
+                }
+            } finally {
+                other.close()
+            }
+        }
+    }
+
     @Nested inner class KillMidPull {
         @TempDir lateinit var dir: File
 

@@ -14,6 +14,9 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 - `IndexingUMN` clears every index no longer passed, also one a store 0.17 or older last opened.
   0.18 and 0.19 cleared only an index they had built: an index renamed at a store's first open on
   0.18 or later kept its old entries in the file for good, never read. The next open clears them.
+- `Syncer.pendingChanges` and `Syncer.pulledRecords` tell how far the sync has got: the changes
+  made here that the global log hasn't confirmed, and the global log's records applied here. They
+  replace reading the `OUTGOING_BUFFER` and `CURRENT_LOG_PTR` maps.
 - **Breaking:** utility maps are UMN's own: `UMN.openUtilityMap()` and `dropUtilityMap()` left the
   public API, and with them H2's `DataType`, as did `MvstoreUtilityMap`. UMN migrates its maps
   itself: `IndexingUMN` drops the map of every index it isn't passed. Migration: delete a

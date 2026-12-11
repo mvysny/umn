@@ -65,6 +65,12 @@ public class AckFIFOBuffer<T: Any>(private val log: UtilityMap<Long, T>) {
         }
     }
 
+    /**
+     * How many items wait for an [ackLowest]: appended, polled or not, and not acked yet.
+     */
+    internal val unacked: Long
+        get() = lock.withLock { idToAddTo - idOfItemToAck }
+
     public fun clear() {
         lock.withLock {
             log.clear()

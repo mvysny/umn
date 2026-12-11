@@ -109,11 +109,13 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
  * initial pull (`R_mvstore_commit_per_write`).
  *
  * @param globalLogClient not closed by this class
+ * @param onPulled hears [currentPtr] after each record applied, on the client's thread.
  */
 private class GlobalLogPuller(val umn: UMN, private val globalLogClient: GlobalLogClient,
                               val documentSerializer: DocumentSerializer,
                               val typeToClassResolver: TypeToClassResolver,
-                              private val currentLogPointer: UtilityMap<Boolean, Long>) : Closeable {
+                              private val currentLogPointer: UtilityMap<Boolean, Long>,
+                              private val onPulled: (pointer: Long) -> Unit) : Closeable {
     private var closed: Boolean = false
     @Volatile
     var failure: LogRecordNotAppliedException? = null
@@ -135,6 +137,7 @@ private class GlobalLogPuller(val umn: UMN, private val globalLogClient: GlobalL
                             item.applyTo(umn)
                         }
                         currentPtr++
+                        onPulled(currentPtr)
                         saveIfDue()
                     } catch (e: Exception) {
                         failure = LogRecordNotAppliedException(currentPtr, e)
@@ -295,6 +298,24 @@ public class Syncer internal constructor(private val underlyingUMN: UMN,
         logPointer.put(false, null)
     }
 
+    /**
+     * How many changes made here the global log hasn't confirmed yet. A change waits in the outgoing buffer until the server
+     * ACKs it, and is sent again after a reconnect; 0 once every change made here is in the global log.
+     */
+    public val pendingChanges: Long
+        get() = mutationLog.fifolog.unacked
+
+    /**
+     * How many records of the global log this node has applied, its own echoed back included: the next one it pulls is the
+     * record at this index. Counts up as records arrive, and carries over to the next start of the app.
+     *
+     * The server never tells a node how long its log is, so nothing here says "caught up": compare this with a count you
+     * know, or wait for it to stop moving.
+     */
+    @Volatile
+    public var pulledRecords: Long = logPointer.find(false) ?: 0L
+        private set
+
     private val eventLoop = Executors.newSingleThreadExecutor()
     //guarded-by: run in eventLoop
     private var loop: SyncLoop? = null
@@ -359,9 +380,8 @@ public class Syncer internal constructor(private val underlyingUMN: UMN,
      * Stops syncing. Thread-safe. Attempt to stop an already stopped syncer does nothing.
      */
     public fun stop(): Unit = event(true) {
-        // tu musim dat forceRun=true, inak close() by nefungoval:
-        // lebo close() zavola stop() a hned shutdowne eventLoop, co je race condition, lebo ked je stop kod konecne zavolany,
-        // zisti ze eventLoop je shutdownuty a nic neurobi.
+        // forceRun: close() calls stop() and shuts the event loop down right away, so by the time this block runs it finds
+        // the loop shut down, and would do nothing
         loop?.closeQuietly()
         loop = null
         publish(SyncerStatus.Stopped)
@@ -452,7 +472,9 @@ public class Syncer internal constructor(private val underlyingUMN: UMN,
                     client.closeQuietly()
                     return
                 }
-                puller = GlobalLogPuller(underlyingUMN, client, mutationLog.serializer, underlyingUMN.typeToClassResolver, logPointer)
+                puller = GlobalLogPuller(underlyingUMN, client, mutationLog.serializer, underlyingUMN.typeToClassResolver, logPointer) {
+                    pulledRecords = it
+                }
                 pusher = GlobalLogPusher(client, mutationLog.fifolog)
                 connection = listOf(pusher, puller, client)
             }

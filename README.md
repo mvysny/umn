@@ -467,6 +467,14 @@ syncingUMN.syncer.setStatusListener { status ->
 
 `syncingUMN.syncer.status` is the current status, and `setStatusListener(null)` removes the listener.
 
+How far the sync has got, readable from any thread:
+
+* `syncer.pendingChanges`: the changes made here that the global log hasn't confirmed yet; 0 once
+  every one of them is in it, say for an "all changes synced" mark.
+* `syncer.pulledRecords`: the records of the global log applied here, this node's own included.
+  The server never says how long its log is, so no number says "caught up": compare it with a
+  count you know, or wait for it to stop moving.
+
 A record from another node that this node can't apply stops syncing at that record, both ways,
 until it applies. Typically an older app version has received a document class added by a newer
 one. Show that `LogRecordNotAppliedException` cause to the user: an app update unblocks the sync.
