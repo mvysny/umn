@@ -22,6 +22,9 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 - **Breaking:** `MvstoreUtilityMap` is internal: its public constructor split a map in two when
   it raced another on a map not created yet. Migration: open the map with
   `MvstoreUMN.openUtilityMap()`, typed as `UtilityMap`.
+- **Breaking:** the `updateIfPresent()` extensions of `MVMap` and `ConcurrentHashMap` are internal.
+  Migration: call the map's own `computeIfPresent()` on Android API 24 or newer; below that, copy
+  the function from 0.19's `Utils.kt`.
 
 ## 0.19-1 — 2026-11-21, Docker image only
 
