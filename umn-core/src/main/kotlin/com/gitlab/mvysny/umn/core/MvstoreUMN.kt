@@ -212,7 +212,7 @@ private const val UTILITY_MAP_PREFIX = "__"
  *
  * Thread-safe.
  */
-public class MvstoreUtilityMap<K: Comparable<K>, V>(store: MVStore, name: String, keyType: DataType?, valueType: DataType?) : UtilityMap<K, V> {
+internal class MvstoreUtilityMap<K: Comparable<K>, V>(store: MVStore, name: String, keyType: DataType?, valueType: DataType?) : UtilityMap<K, V> {
     override fun keyCount(): Int = map.size
 
     override fun keyPage(indexRange: IntRange): List<K> {

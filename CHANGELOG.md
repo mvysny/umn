@@ -19,6 +19,9 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
   passed, so an app's own map must not take such a name; `openUtilityMap()` lists the names this
   library takes. Migration: a `UMN` implemented outside this library, such as a wrapper,
   implements it, typically as `delegate.utilityMapNames()`.
+- **Breaking:** `MvstoreUtilityMap` is internal: its public constructor split a map in two when
+  it raced another on a map not created yet. Migration: open the map with
+  `MvstoreUMN.openUtilityMap()`, typed as `UtilityMap`.
 
 ## 0.19-1 — 2026-11-21, Docker image only
 
