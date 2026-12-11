@@ -13,8 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Uses a local [MVStore] to store the log and the users. Doesn't make much sense on its own, but makes tons of sense when acting as a
- * storage for the proxy server.
+ * Uses a local [MVStore] to store the log and the users. Internal to UMN, as its [owner] is.
  *
  * The database structure is as follows:
  * * The `users` map maps `String` username to `String` hashed password (produced by [PasswordHash.createHash].
@@ -167,6 +166,9 @@ public fun <V: Any> MVMap<Long, V>.append(value: V): Long {
 
 /**
  * Thread-safe. Stores logs for multiple users into given [db]. Call [newClient] to provide new client.
+ *
+ * Internal to UMN: public only because `umn-proxy-server`, another module, stores its global log here. An app syncs
+ * through a [GlobalLogClient] such as `ProxyClient`, never through this.
  *
  * Closes [db] when closed.
  *
