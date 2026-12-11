@@ -114,6 +114,23 @@ at-least-once: a duplicate is harmless, a {LogRecord} being idempotent, while a 
 is a lost change. The cost: acks and log pointers are positional, so a closed pusher or puller
 must ignore its old client's late callbacks, or they move under the new one.
 
+## D_stall_on_bad_record — Why does a node stall on a record it can't apply rather than skip or park it?
+
+A record fails to apply for one of two reasons. Either the node's store failed, and every record
+would: a failed MVStore write closes the store until the app restarts (`R_mvstore_panic_closes`).
+Or the app's own code rejects this one record: decoding its document, a `keyGetter` or a
+`valueIdGetter` throws, from a programming error or a document class only a newer app version
+knows. The app owns that code, and the update fixing it applies the record; stalling until then
+loses nothing, and the node never diverges. The cost: the node syncs neither way meanwhile, its
+pusher stopping with the puller. In practice it doesn't happen: Aedict's replay of production's
+710 logs, 2.26 M records, failed on none. Skipping the record, at once or after some attempts,
+loses the change on that node for good (`D_reconnect_in_syncer`), and nothing tells the app.
+Parking it, in a node-local map with every later record of its document queued behind it, retried
+on every start while the sync carries on, loses nothing and keeps the sync going, but builds
+machinery into the sync engine for a bug the app should fix (the owner, 2026-12-11). Aedict never
+had better: 0.15's {ProxyClient} died on such a record until the app restarted, then died on it
+again.
+
 ## D_empty_javadoc_jars — Why publish near-empty javadoc jars rather than Dokka's KDoc?
 
 Maven Central demands a `-javadoc.jar` beside every jar but not its content, so `publish()` keeps
