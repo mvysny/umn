@@ -3,8 +3,12 @@ package com.gitlab.mvysny.umn.core
 import org.h2.mvstore.MVStore
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import kotlin.concurrent.thread
+import kotlin.test.assertContains
 import kotlin.test.expect
 
 class MvstoreUMNTest {
@@ -28,6 +32,47 @@ class MvstoreUMNTest {
                 }.forEach { it.join() }
                 expect(8, "round $round") { umn.utilityMaps.open<Int, String>("race$round").keyCount() }
             }
+        }
+    }
+
+    @Nested inner class Umn08Store {
+        /**
+         * A store holding [documents] in UMN 0.8's `ROOT` map, as 0.8 wrote it, or as the migration left it emptied.
+         */
+        private fun storeWithRoot(documents: Int): MVStore = MVStore.open(null).apply {
+            val root = openMap<UUID, ByteArray>("ROOT")
+            repeat(documents) { root[UUID.randomUUID()] = byteArrayOf(1) }
+        }
+
+        /**
+         * What [block] prints to `System.err`, which slf4j-simple looks up on every log call.
+         */
+        private fun stderrOf(block: () -> Unit): String {
+            val original = System.err
+            val captured = ByteArrayOutputStream()
+            System.setErr(PrintStream(captured, true))
+            try {
+                block()
+            } finally {
+                System.setErr(original)
+            }
+            return captured.toString()
+        }
+
+        @Test fun `its documents are logged as unread, and stay in ROOT`() {
+            val store = storeWithRoot(2)
+            val err = stderrOf {
+                MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver).use { umn ->
+                    expect(true) { umn.isEmpty() }
+                    expect(2) { store.openMap<UUID, ByteArray>("ROOT").size }
+                }
+            }
+            assertContains(err, "its 2 documents in the ROOT map stay unread")
+        }
+
+        @Test fun `a migrated store's emptied ROOT logs nothing`() {
+            val err = stderrOf { MvstoreUMN(storeWithRoot(0), JavaDocumentSerializer, AutoTypeResolver).close() }
+            expect(false) { "UMN 0.8 store" in err }
         }
     }
 }

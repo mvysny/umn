@@ -5,6 +5,7 @@ import org.h2.mvstore.MVStore
 import org.h2.mvstore.WriteBuffer
 import org.h2.mvstore.type.DataType
 import org.h2.mvstore.type.ObjectDataType
+import org.slf4j.LoggerFactory
 import java.io.*
 import java.nio.ByteBuffer
 import java.util.*
@@ -67,6 +68,8 @@ public object JavaDocumentSerializer : DocumentSerializer {
  * The file stays small through MVStore's own auto-compaction, so open [store] with the default `autoCompactFillRate`
  * (`D_node_auto_compaction`).
  *
+ * A store UMN 0.8 wrote opens empty: its untyped documents stay unread in the `ROOT` map, and every open logs an ERROR.
+ *
  * @property store the underlying store to use, closed when this UMN is closed.
  */
 public class MvstoreUMN(private val store: MVStore, private val serializer: DocumentSerializer,
@@ -82,6 +85,17 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
     }
 
     private val map: MVMap<UUID, SerializedDocument> = store.openMap("ROOT2", MVMap.Builder<UUID, SerializedDocument>())
+
+    init {
+        // counted, not just found: the migration 0.18 and older ran left the map, emptied, in every store it migrated
+        if (store.hasMap("ROOT")) {
+            val v1Documents = store.openMap<UUID, ByteArray>("ROOT").size
+            if (v1Documents > 0) {
+                log.error("A UMN 0.8 store: its $v1Documents documents in the ROOT map stay unread, as no release since 0.19 " +
+                        "migrates them; open the file with UMN 0.18 and call migrateV1V2() to read them")
+            }
+        }
+    }
 
     /**
      * Stores every write so far; see [MVStore.commit].
@@ -162,6 +176,9 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
          * @return the leaked bytes the copy left behind; 0 when none, the file was checked before, or the copy failed.
          */
         public fun dropLeakedPages(file: File): Long = LeakedPages.drop(file)
+
+        @JvmStatic
+        private val log = LoggerFactory.getLogger(MvstoreUMN::class.java)
     }
 }
 

@@ -14,6 +14,8 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 - `IndexingUMN` clears every index no longer passed, also one a store 0.17 or older last opened.
   0.18 and 0.19 cleared only an index they had built: an index renamed at a store's first open on
   0.18 or later kept its old entries in the file for good, never read. The next open clears them.
+- `MvstoreUMN` logs an ERROR on every open of a store UMN 0.8 wrote, whose documents stay unread in
+  its `ROOT` map, so an app no longer checks for that map itself.
 - `Syncer.pendingChanges` and `Syncer.pulledRecords` tell how far the sync has got: the changes
   made here that the global log hasn't confirmed, and the global log's records applied here. They
   replace reading the `OUTGOING_BUFFER` and `CURRENT_LOG_PTR` maps.
