@@ -1,7 +1,8 @@
 # Hide the wrapper stack behind one facade
 
 The owner, 2026-12-11: only UMN will ever write a layer, no app will. So stacking wrappers stops
-being the API: an app opens one `UMN` with options, and the stack becomes how `umn-core` builds it.
+being the API: an app opens one `UMN` with options. Inside, the wrappers stop being wrappers too:
+the facade runs each write itself, step by step, over parts that share no interface.
 
 ## Why
 
@@ -78,21 +79,54 @@ Public:
   `TypeToClassResolver`, `For`, `CompositeKey`, `LogRecord` (its bytes are the frozen wire format;
   only `applyTo` goes internal).
 
-Internal:
+Internal: no layer interface (the owner, 2026-12-11). The facade holds the parts in private
+fields and spells out each write's order itself:
 
-- Today's `UMN` interface, renamed, as the layer interface. Being internal, it may carry
-  `create(document, id)` and whatever plumbing the layers need.
-- `MvstoreUMN`, `IndexingUMN`, `AnnouncingUMN`, `MutationLog`, `AckFIFOBuffer`. `SyncingUMN` goes:
-  it only carries `syncer` and the close order, which the facade now holds.
-- The builder is the one place that knows the order. It hands each layer what it needs: the
-  `MvstoreUMN` to `IndexingUMN` and the sync, for their utility maps, and to `commit`; the
-  `MutationLog` to `batch`. The chain walks go, and `delegate` with them.
+```kotlin
+public fun update(id: UUID, document: Any): Unit = writeLock.withLock {
+    val old = store.get(id, Any::class)
+    val entries = indices.prepare(id, document, old)  // key getters first: one that throws writes nothing
+    store.update(id, document)
+    entries.write()
+    log?.onRecord(LogRecord.DocumentUpdated(…))       // commits unless in a batch
+}
+
+internal fun applyPulled(record: LogRecord): Unit = writeLock.withLock { /* the same, minus the log */ }
+```
+
+- `MvstoreUMN`: a final class, no interface: the documents' map, the serializer, the utility maps,
+  `commit()`, opening and the leaked pages. `d0c07b2` folded `UtilityMaps` into it by the same
+  rule: an interface with one implementation goes.
+- `IndexingUMN` → `Indices`: builds on open, prepares a document's entry writes
+  (`prepareIndexUpdates(newDoc, oldDoc)` is that hook already), hands out the index handles; never
+  touches a document. `create`'s subtleties move to the facade with its write path: the value
+  getters need the ID the write assigns, and one that throws takes the document back out.
+- `AnnouncingUMN` goes: the facade calls `MutationLog.onRecord` itself. `SyncingUMN` goes: it only
+  carries `syncer` and the close order, which the facade holds.
+- `MutationLog` and `Syncer` take the `MvstoreUMN`, for their maps, `commit` and the initial fill,
+  and the puller takes `applyPulled`. `LogRecord.applyTo(UMN)` goes with it.
+- The chain walks (`UMN.mvstoreUMN`, `commit()`, `batch`, `facet`) go, and `delegate` with them. So does the reads'
+  forwarding, some eight methods in each wrapper: a read goes to the store.
+- `log?.` is right here: internal code branching on the configuration, the case `…OrNull` is for.
+
+Why not keep the layers as decorators behind an internal interface, the smaller change: with the
+order fixed, the interface's one job left would be encoding that order by nesting, implicitly, the
+very thing that made indices-over-sync a silent bug. Applying a pulled record would stay "apply to
+whatever sits below `AnnouncingUMN`" rather than a method of its own. And each layer takes its own
+lock or none: today `IndexingUMN` releases its lock before `AnnouncingUMN` appends the record, so
+two threads writing one document may log in the other order than they stored it. A node replaying
+its own records heals that; one lock over the whole write never lets it happen. Read from the
+code, not reproduced.
+
+When an internal interface earns its place: full-text search (`full-text-search.md`). Then two
+kinds of derived state each need "prepare the entries for (id, new, old)" and "build on open": a
+narrow hook, not a document store's interface.
 
 What becomes structural rather than a rule:
 
-- "Mutate through the outermost wrapper only": the facade holds the top layer in a private field,
-  and nothing else can reach a layer.
-- The order: one function.
+- "Mutate through the outermost wrapper only": there is no wrapper; a write goes through the
+  facade's methods, and nothing else holds the store.
+- The order: each write method spells it out, the pulled record's included.
 - "One `Syncer` per UMN storage": one per facade, yes; two facades over one file, see
   `Q_one_store_one_facade`.
 
@@ -108,15 +142,18 @@ What becomes structural rather than a rule:
   two syncers share a store; keep such an entry point for tools, or internal?
 - `Q_autostart`: keep `autoStart`? Aedict passes `false`, the README `true`. Lean drop:
   `umn.syncer.start()` is one line.
-- `Q_names`: the layer interface (`Layer`? `DocumentStore`?) and the index handle (`Index`?).
+- `Q_names`: `MvstoreUMN` once it's no `UMN` (`Store`? `DocumentStore`?), `Indices`, and the index
+  handle (`Index`?).
 - `Q_break_or_deprecate`: one release with the old API deprecated beside the new one, or a clean
   break? The consumers are the two Aedict apps, and `D_frozen_0_15_formats` lets the API change
   freely. Lean clean break.
 
 ## Work
 
-- `umn-core`: the above. A layer's own tests keep testing it alone; `internal` is visible to the
-  module's tests.
+- `umn-core`: the above. `GenericUmnTestBattery` runs against the facade's four configurations
+  (the store alone, indexed, synced, both) rather than against each wrapper: system tests of what
+  the apps open. The index build, `CompositeKey`, `MutationLog` and `AckFIFOBuffer` keep tests of
+  their own; `internal` is visible to the module's tests.
 - `umn-sync-tester`: the batteries open nodes through the facade; `facet` goes (`SyncTestBattery`).
 - `umn-compat-0.15`: HEAD's node assembly.
 - `umn-kotlinx-test`, `umn-proxy-server`'s `UMNProxyServerTest`: check what they assemble.
@@ -128,7 +165,8 @@ What becomes structural rather than a rule:
 ## On graduation
 
 - A `D_` entry, say `D_one_facade`: why one facade over a public stack (the order trap, the closed
-  set), and the roads not taken: the public stack as it was; a fat `UMN` carrying sync's and the
+  set), and the roads not taken: the public stack as it was; the wrappers kept behind an internal
+  interface, their order still implicit in the nesting; a fat `UMN` carrying sync's and the
   indices' methods itself, one type mixing three concerns; a nullable `syncer`, its reasons
   above; and `open` returning a second type whose `syncer` is never null, a second public type
   bought for what a throwing getter gives on the first run.
@@ -138,5 +176,9 @@ What becomes structural rather than a rule:
   module-map line.
 - `D_store_owns_utility_maps`: its cost clause, a wrapper outside `umn-core` reporting its
   `delegate`, goes.
-- `IndexingUMN`'s KDoc on its `delegate` chain goes.
+- `IndexingUMN`'s KDoc: the paragraph on its `delegate` chain goes; what's about a write's order
+  (not atomic across a kill, the lock held over the whole write) moves to the facade's write path.
+- `{IndexingUMN}` cites in `design/decisions.md` (`D_own_sync_engine`, `D_build_index_on_open`,
+  `D_store_owns_utility_maps`) follow its rename. The tripwire checks no `{Symbol}`, so nothing
+  catches a stale one.
 - CHANGELOG: a `Breaking:` line with the migration.
