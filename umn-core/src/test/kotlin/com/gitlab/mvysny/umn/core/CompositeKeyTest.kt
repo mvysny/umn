@@ -78,7 +78,7 @@ class CompositeKeyTest {
 
     @Test fun `a range bound can't be stored`() {
         val umn = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
-        val map = umn.utilityMaps.open<CompositeKey, String>("m")
+        val map = umn.openUtilityMap<CompositeKey, String>("m")
         assertFailsWith<IllegalArgumentException> { map.put(CompositeKey.of("a").prefixRange().endInclusive, "x") }
     }
 

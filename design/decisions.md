@@ -263,27 +263,28 @@ one. Why not adopt a non-empty one as built: its holes, stale keys and the docum
 unindexed, would stay for good. A document whose keys
 throw is logged and skipped: failing the open would lock the app out of its data. An index once
 built is never rebuilt, so a changed `keyGetter` or key type takes a new name; a name no longer
-passed is cleared, through `UtilityMaps.drop()`, which decodes no key, so the old key class may
-then be deleted (`R_mvstore_clear_reads_no_key`). A clear that fails is logged and retried on the
-next open, for the same reason. The names to clear come from listing the `INDEX2_` maps
-(`UtilityMaps.names()`, `D_store_owns_utility_maps`), not from the state alone: a store 0.17 or
-older last opened records no index, so an index renamed at its first open on 0.18 or later would
+passed is cleared, through `MvstoreUMN.dropUtilityMap()`, which decodes no key, so the old key
+class may then be deleted (`R_mvstore_clear_reads_no_key`). A clear that fails is logged and
+retried on the next open, for the same reason. The names to clear come from listing the `INDEX2_`
+maps (`MvstoreUMN.utilityMapNames()`, `D_store_owns_utility_maps`), not from the state alone: a
+store 0.17 or older last opened records no index, so an index renamed at its first open on 0.18 or later would
 keep its old map for good. Why not have the app name the old indices to drop: it would list them
 for as long as such a store may open, practically forever. Why list on every open, though only a first open on 0.18 or later
 leaves such maps: a once-only sweep needs a marker kept somewhere, and the listing reads one meta
 entry per map.
 
-## D_store_owns_utility_maps — Why do the stores own the utility maps rather than the UMN interface?
+## D_store_owns_utility_maps — Why does the store own the utility maps rather than the UMN interface?
 
 A utility map holds UMN's own state: index entries and their build state, the outgoing buffer, the
 log pointer. On {UMN}, every wrapper forwarded three methods to its delegate, an app could open or
-drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreUMN} owns an
-internal {UtilityMaps}, which a wrapper reaches through its `delegate` chain (`UMN.utilityMaps`).
-UMN migrates its maps itself, as {IndexingUMN} drops the map of an index no longer passed (`D_build_index_on_open`), so an app never names one. Why not `internal` members
-on {UMN}: Kotlin allows none in an interface. Why not keep them public for an app's own node-local
-map: no app keeps one, and one can keep it in a store of its own. The cost: {IndexingUMN}
-and the sync run only over a chain ending in an {MvstoreUMN}, and a wrapper implemented
-outside `umn-core`, which nothing is today, must report its `delegate` faithfully.
+drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreUMN} owns them,
+through internal methods a wrapper reaches along its `delegate` chain (`UMN.mvstoreUMN`). UMN
+migrates its maps itself, as {IndexingUMN} drops the map of an index no longer passed
+(`D_build_index_on_open`), so an app never names one. Why not `internal` members on {UMN}: Kotlin
+allows none in an interface. Why not keep them public for an app's own node-local map: no app
+keeps one, and one can keep it in a store of its own. The cost: {IndexingUMN} and the sync run
+only over a chain ending in an {MvstoreUMN}, and a wrapper implemented outside `umn-core`, which
+nothing is today, must report its `delegate` faithfully.
 
 ## D_open_through_umn — Why does an app open its store through `MvstoreUMN.open()` rather than build the `MVStore` itself?
 

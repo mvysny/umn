@@ -44,9 +44,11 @@ import kotlin.reflect.KClass
 public class IndexingUMN internal constructor(
     override val delegate: UMN,
     indices: Set<IndexDef<*, *, *>>,
-    private val maps: UtilityMaps,
+    private val dropUtilityMap: (String) -> Unit, // a parameter so that a test can make it fail
 ) : UMN {
-    public constructor(delegate: UMN, indices: Set<IndexDef<*, *, *>>) : this(delegate, indices, delegate.utilityMaps)
+    public constructor(delegate: UMN, indices: Set<IndexDef<*, *, *>>) : this(delegate, indices, delegate.mvstoreUMN::dropUtilityMap)
+
+    private val store: MvstoreUMN = delegate.mvstoreUMN
 
     /**
      * Prevents multiple threads from updating indices of a particular document at the same time.
@@ -65,7 +67,7 @@ public class IndexingUMN internal constructor(
      * Each index's build state, by name: `true` built; `false` a build begun, maybe cut short by a crash; none never built, as
      * every index of a store 0.17 or older last opened.
      */
-    private val indexState: UtilityMap<String, Boolean> = maps.open("INDEX_STATE")
+    private val indexState: UtilityMap<String, Boolean> = store.openUtilityMap("INDEX_STATE")
 
     init {
         indexUpdaterGlobalLock.withLock {
@@ -79,12 +81,12 @@ public class IndexingUMN internal constructor(
      */
     private fun clearDroppedIndices() {
         val prefix = indexMapName("")
-        val stored = maps.names().filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
+        val stored = store.utilityMapNames().filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
         val dropped = (stored + indexState.keyIterator()).filter { it !in indexMap }.toSet()
         val cleared = dropped.filter { name ->
             indexState.put(name, null)
             try {
-                maps.drop(indexMapName(name))
+                dropUtilityMap(indexMapName(name))
                 true
             } catch (e: Exception) {
                 // the map stays, so the next open finds it again: failing the open would lock the app out of its data
@@ -243,7 +245,7 @@ public class IndexingUMN internal constructor(
          * since that's serialized more effectively; see [ObjectDataType#TYPE_ARRAY] for more info.
          */
         private val keyType = CompositeKeyDataType()
-        private val indexStore: UtilityMap<K, Array<UUID>> = maps.open(indexMapName(def.name), keyType)
+        private val indexStore: UtilityMap<K, Array<UUID>> = store.openUtilityMap(indexMapName(def.name), keyType)
 
         internal fun clear() {
             indexStore.clear()

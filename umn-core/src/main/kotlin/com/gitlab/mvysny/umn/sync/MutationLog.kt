@@ -54,8 +54,8 @@ public class MutationLog internal constructor(
 
     init {
         // buffer which stores the UMN mutation log.
-        val map: UtilityMap<Long, ByteArray> = umn.utilityMaps.open(bufferName)
-        val initialPopulationMarker = umn.utilityMaps.open<String, Boolean>("$bufferName-marker")
+        val map: UtilityMap<Long, ByteArray> = umn.mvstoreUMN.openUtilityMap(bufferName)
+        val initialPopulationMarker = umn.mvstoreUMN.openUtilityMap<String, Boolean>("$bufferName-marker")
         fifolog = AckFIFOBuffer(map)
         val populated = initialPopulationMarker.find("isPopulated") != null
         if (forceRepopulate || !populated) {

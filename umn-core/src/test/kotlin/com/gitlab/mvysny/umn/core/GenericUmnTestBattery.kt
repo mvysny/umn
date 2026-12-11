@@ -82,13 +82,13 @@ abstract class GenericUmnTestBattery {
 
     @Nested inner class UtilityMapTests {
         private lateinit var map: UtilityMap<Long, String>
-        @BeforeEach fun openMap() { map = umn.utilityMaps.open("testing") }
+        @BeforeEach fun openMap() { map = umn.mvstoreUMN.openUtilityMap("testing") }
 
         @Test fun `the utility maps' names list the maps opened, not those dropped`() {
-            umn.utilityMaps.open<Long, String>("other")
-            expect(setOf("testing", "other")) { umn.utilityMaps.names() intersect setOf("testing", "other", "never opened") }
-            umn.utilityMaps.drop("other")
-            expect(setOf("testing")) { umn.utilityMaps.names() intersect setOf("testing", "other") }
+            umn.mvstoreUMN.openUtilityMap<Long, String>("other")
+            expect(setOf("testing", "other")) { umn.mvstoreUMN.utilityMapNames() intersect setOf("testing", "other", "never opened") }
+            umn.mvstoreUMN.dropUtilityMap("other")
+            expect(setOf("testing")) { umn.mvstoreUMN.utilityMapNames() intersect setOf("testing", "other") }
         }
 
         @Test fun `The map is initially empty`() {

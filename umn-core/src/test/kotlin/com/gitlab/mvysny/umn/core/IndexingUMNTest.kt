@@ -725,9 +725,9 @@ abstract class IndexingUmnTestBattery {
 
     @Nested inner class BuildOnOpen {
         private val storage = newStorage()
-        private val indexState: UtilityMap<String, Boolean> get() = storage.utilityMaps.open("INDEX_STATE")
+        private val indexState: UtilityMap<String, Boolean> get() = storage.mvstoreUMN.openUtilityMap("INDEX_STATE")
         private fun indexStore(name: String): UtilityMap<String, Array<UUID>> =
-            storage.utilityMaps.open("INDEX2_$name", CompositeKeyDataType())
+            storage.mvstoreUMN.openUtilityMap("INDEX2_$name", CompositeKeyDataType())
 
         private fun IndexingUMN.ids(index: IndexingUMN.IndexDef<String, String, String>, key: String): Set<UUID> =
             getIndex(index).findAllIDs(For.Key(key))
@@ -784,7 +784,7 @@ abstract class IndexingUmnTestBattery {
         @Test fun `a dropped index is cleared, and built anew once passed again`() {
             val a = IndexingUMN(storage, setOf(idxIdentity, idxLength)).create("a")
             val bb = IndexingUMN(storage, setOf(idxIdentity)).create("bb")
-            expect(true) { storage.utilityMaps.open<Int, Array<UUID>>("INDEX2_length", CompositeKeyDataType()).isEmpty() }
+            expect(true) { storage.mvstoreUMN.openUtilityMap<Int, Array<UUID>>("INDEX2_length", CompositeKeyDataType()).isEmpty() }
             expect(null) { indexState.find("length") }
             val umn = IndexingUMN(storage, setOf(idxIdentity, idxLength))
             expect(setOf(a)) { umn.getIndex(idxLength).findAllIDs(For.Key(1)) }
@@ -793,10 +793,7 @@ abstract class IndexingUmnTestBattery {
 
         @Test fun `a dropped index that fails to clear is kept, and retried on the next open`() {
             IndexingUMN(storage, setOf(idxIdentity)).create("a")
-            val failing = object : UtilityMaps by storage.utilityMaps {
-                override fun drop(name: String): Unit = throw RuntimeException("simulated")
-            }
-            IndexingUMN(storage, setOf(), failing)
+            IndexingUMN(storage, setOf()) { throw RuntimeException("simulated") }
             expect(false) { indexStore("identity").isEmpty() }
             IndexingUMN(storage, setOf())
             expect(null) { indexState.find("identity") }
@@ -807,9 +804,9 @@ abstract class IndexingUmnTestBattery {
             IndexingUMN(storage, setOf(idxIdentity, idxLength)).create("a")
             indexState.clear()
             IndexingUMN(storage, setOf(idxLength))
-            expect(false) { "INDEX2_identity" in storage.utilityMaps.names() }
-            expect(true) { "INDEX2_length" in storage.utilityMaps.names() }
-            expect(true) { "INDEX_STATE" in storage.utilityMaps.names() }
+            expect(false) { "INDEX2_identity" in storage.mvstoreUMN.utilityMapNames() }
+            expect(true) { "INDEX2_length" in storage.mvstoreUMN.utilityMapNames() }
+            expect(true) { "INDEX_STATE" in storage.mvstoreUMN.utilityMapNames() }
         }
 
         @Test fun `builds the entries that indexing on create writes, for every key type`() {

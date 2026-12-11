@@ -27,7 +27,7 @@ abstract class AckFifoBufferTestBattery {
     /**
      * Reopens the buffer over the same storage, to check what it persisted.
      */
-    private fun openBuffer(): AckFIFOBuffer<String> = AckFIFOBuffer(umn.utilityMaps.open("Foo"))
+    private fun openBuffer(): AckFIFOBuffer<String> = AckFIFOBuffer(umn.mvstoreUMN.openUtilityMap("Foo"))
 
     @Test fun `Initially the buffer is empty`() {
         expect(null) { buf.poll() }

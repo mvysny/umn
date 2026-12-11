@@ -288,7 +288,7 @@ public class Syncer internal constructor(private val underlyingUMN: UMN,
      * rewrites only an open map's pages, so on a node whose sync never starts, the map's page would pin its chunk in the
      * file, and keep the background writer rewriting around it (`R_mvstore_unopened_map_pins`).
      */
-    private val logPointer: UtilityMap<Boolean, Long> = underlyingUMN.utilityMaps.open("CURRENT_LOG_PTR")
+    private val logPointer: UtilityMap<Boolean, Long> = underlyingUMN.mvstoreUMN.openUtilityMap("CURRENT_LOG_PTR")
 
     /**
      * buffer which stores outgoing changes until they are correctly transmitted over [GlobalLogClient] (produced by [clientProvider]).
