@@ -15,9 +15,9 @@ import kotlin.test.expect
  * @param forceRepopulate DANGEROUS: if true, the [fifolog] will be cleared out and repopulated from the database. This is helpful if we are to
  * sync to another sync server.
  */
-internal fun UMNLayer.mutationLog(serializer: DocumentSerializer, forceRepopulate: Boolean = false): Pair<AnnouncingUMN, MutationLog> {
+internal fun MvstoreUMN.mutationLog(serializer: DocumentSerializer, forceRepopulate: Boolean = false): Pair<AnnouncingUMN, MutationLog> {
     val log = MutationLog(this, "MUTATION_LOG", serializer, forceRepopulate)
-    val umn = AnnouncingUMN(this, log)
+    val umn = AnnouncingUMN(IndexingUMN(this, setOf()), log)
     return umn to log
 }
 
@@ -29,7 +29,7 @@ abstract class AnnouncingTestBattery {
     /**
      * Returns a new empty storage.
      */
-    internal abstract fun newStorage(): UMNLayer
+    internal abstract fun newStorage(): MvstoreUMN
 
     private lateinit var umn: AnnouncingUMN
     private lateinit var log: MutationLog
@@ -66,28 +66,18 @@ abstract class AnnouncingTestBattery {
  * Tests the [AnnouncingUMN] class. Also tests the serialization of [LogRecord]s.
  */
 class AnnouncingUMNTest {
-    // doesn't test the indexing capabilities per se; it tests whether the IndexingUMN still behaves as a proper UMN storage.
-    @Nested inner class BasicTests {
-        @Nested inner class InMemory : GenericUmnTestBattery() {
-            override fun newUmn(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).mutationLog(JavaDocumentSerializer).first
-        }
-        @Nested inner class OnMvstore : GenericUmnTestBattery() {
-            override fun newUmn(): UMNLayer = createMvstoreUMN().mutationLog(JavaDocumentSerializer).first
-        }
-    }
-
     @Nested inner class ReplayLogSpecificTests {
         @Nested inner class InMemory : AnnouncingTestBattery() {
-            override fun newStorage(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+            override fun newStorage(): MvstoreUMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
         }
         @Nested inner class OnMvstore : AnnouncingTestBattery() {
-            override fun newStorage(): UMNLayer = createMvstoreUMN()
+            override fun newStorage(): MvstoreUMN = createMvstoreUMN()
         }
     }
 
     @Test fun `findSerialized delegates`() {
         val storage = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
-        val umn = AnnouncingUMN(storage, object : AnnouncingUMN.Listener {
+        val umn = AnnouncingUMN(IndexingUMN(storage, setOf()), object : AnnouncingUMN.Listener {
             override fun onRecord(logRecord: LogRecord) {}
         })
         val id = umn.create("kvak")
@@ -96,7 +86,7 @@ class AnnouncingUMNTest {
 
     @Nested inner class LogRecords {
         private val stringType = AutoTypeResolver.toType(String::class)
-        private val umn = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+        private val umn = IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), setOf())
         private fun LogRecord.roundTrip(): LogRecord? =
             LogRecord.fromByteArray(toByteArray(JavaDocumentSerializer), JavaDocumentSerializer, AutoTypeResolver)
 

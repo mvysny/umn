@@ -145,6 +145,22 @@ configuration. The chain walks (`UMN.mvstoreUMN`, `commit()`, `batch`) become re
   synced, both): system tests of what the apps open. The index build, `CompositeKey`,
   `MutationLog` and `AckFIFOBuffer` keep tests of their own.
 
+As built, awaiting the owner's review (2026-12-11):
+
+- The classes keep their API, the interface's defaults included: `get`, `isEmpty` and
+  `getSequenceOfSerializedDocs` are methods of each now. `AnnouncingUMN.listener` is nullable.
+- `SyncingUMN` and the `syncing()` and `batch()` extensions go: `Syncer` no longer builds the
+  `AnnouncingUMN`, it hands `UMN.open()` its `MutationLog`, and the facade holds the `Syncer`, for
+  `syncer`, `batch` and the close order. `SyncingUMN.kt` keeps its name until step 3.
+- `KilledMidWalk`, the test store that dies mid-walk, implemented `UMNLayer` by delegation; it
+  subclasses `MvstoreUMN` now, whose `getSequenceOfSerializedDocs()` is open for it.
+- `UMN.Options.backoff`, internal, lets the sync tests shorten the reconnect back-off.
+- Tests: `GenericUmnTestBattery` runs against the facade in `UMNTest`, six ways: the store alone,
+  indexed, synced and both, in memory; the store alone and both, on file. Its utility-map tests became
+  `UtilityMapTestBattery`, run against the store in `MvstoreUMNTest`, which also holds the
+  `create(document, id)` test the facade can't reach.
+- `getIndex()`'s message for an index not passed names `UMN.open()`'s `indices()`.
+
 ### Step 3: what nobody calls goes
 
 Once the facade reads from the store: the reads each wrapper forwards, the `typeToClassResolver`
@@ -219,9 +235,6 @@ optional steps moving to an idea file of their own if still wanted.
   layer behind the facade; the invariants "Mutate through the outermost wrapper only" and "One
   `Syncer` per UMN storage" go wherever the facade made them structural; the `umn-core`
   module-map line.
-- `D_store_owns_utility_maps`: its cost clause, a wrapper outside `umn-core` reporting its
-  `delegate`, goes with step 2.
-- `IndexingUMN`'s KDoc on its `delegate` chain goes with step 2.
 - `{IndexingUMN}` cites in `design/decisions.md` (`D_own_sync_engine`, `D_build_index_on_open`,
   `D_store_owns_utility_maps`) follow any rename. The tripwire checks no `{Symbol}`, so nothing
   catches a stale one.

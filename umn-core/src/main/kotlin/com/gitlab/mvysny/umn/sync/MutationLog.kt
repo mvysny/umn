@@ -22,10 +22,10 @@ private object FailingSerializer : DocumentSerializer {
  * Just pass this instance to [AnnouncingUMN]'s constructor, to get it populated.
  *
  * The log is MUTABLE. By reading, the log entries are removed from the log. This is intentional: this class
- * is intended to be used by the SyncingUMN which pushes all changes to the server; pushed logs are no longer necessary
+ * is intended to be used by the [Syncer] which pushes all changes to the server; pushed logs are no longer necessary
  * and may be deleted to reduce the database size.
  *
- * @param umn the underlying UMN database; just pass [AnnouncingUMN.delegate] here.
+ * @param umn the store whose documents a population records.
  * @param bufferName to which [UtilityMap] the mutation log will be stored.
  * @param serializer used to serialize documents to the log.
  * @param forceRepopulate if true, the [fifolog] will be destroyed and repopulated from the database. Use this when moving
@@ -34,13 +34,13 @@ private object FailingSerializer : DocumentSerializer {
  * buffer counts as populated, and a kill mid-population runs it again on the next open (`D_refill_rewinds`).
  */
 internal class MutationLog(
-        public val umn: UMNLayer,
+        public val umn: MvstoreUMN,
         bufferName: String,
         public val serializer: DocumentSerializer,
         public val forceRepopulate: Boolean,
         onPopulate: () -> Unit
 ) : AnnouncingUMN.Listener {
-    constructor(umn: UMNLayer, bufferName: String, serializer: DocumentSerializer, forceRepopulate: Boolean) :
+    constructor(umn: MvstoreUMN, bufferName: String, serializer: DocumentSerializer, forceRepopulate: Boolean) :
         this(umn, bufferName, serializer, forceRepopulate, {})
 
     public val fifolog: AckFIFOBuffer<ByteArray>
@@ -54,8 +54,8 @@ internal class MutationLog(
 
     init {
         // buffer which stores the UMN mutation log.
-        val map: UtilityMap<Long, ByteArray> = umn.mvstoreUMN.openUtilityMap(bufferName)
-        val initialPopulationMarker = umn.mvstoreUMN.openUtilityMap<String, Boolean>("$bufferName-marker")
+        val map: UtilityMap<Long, ByteArray> = umn.openUtilityMap(bufferName)
+        val initialPopulationMarker = umn.openUtilityMap<String, Boolean>("$bufferName-marker")
         fifolog = AckFIFOBuffer(map)
         val populated = initialPopulationMarker.find("isPopulated") != null
         if (forceRepopulate || !populated) {

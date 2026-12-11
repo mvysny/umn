@@ -1,6 +1,8 @@
 package com.gitlab.mvysny.umn.core
 
 import com.gitlab.mvysny.umn.sync.InMemoryGlobalLog
+import org.h2.mvstore.MVStore
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -9,6 +11,35 @@ import kotlin.test.expect
 
 class UMNTest {
     private val idx = IndexDef.simple<String, String>("identity", { setOf(it) }, String::class)
+
+    // the configurations an app opens
+    private val idxHashCode = IndexDef.simple("identityHashCode", { doc -> setOf(System.identityHashCode(doc)) }, Any::class)
+    private fun openOnFile(options: UMN.Options.() -> Unit): UMN =
+        UMN.open(MVStore.open(File.createTempFile("tmp", null).absolutePath), JavaDocumentSerializer, AutoTypeResolver, options)
+    @Nested inner class Store : GenericUmnTestBattery() {
+        override fun newUmn(): UMN = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+    }
+    @Nested inner class StoreOnFile : GenericUmnTestBattery() {
+        override fun newUmn(): UMN = openOnFile {}
+    }
+    @Nested inner class Indexed : GenericUmnTestBattery() {
+        override fun newUmn(): UMN = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver) { indices(idxHashCode) }
+    }
+    @Nested inner class Synced : GenericUmnTestBattery() {
+        override fun newUmn(): UMN = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver) { sync { InMemoryGlobalLog().newClient() } }
+    }
+    @Nested inner class IndexedAndSynced : GenericUmnTestBattery() {
+        override fun newUmn(): UMN = UMN.inMemory(JavaDocumentSerializer, AutoTypeResolver) {
+            indices(idxHashCode)
+            sync { InMemoryGlobalLog().newClient() }
+        }
+    }
+    @Nested inner class IndexedAndSyncedOnFile : GenericUmnTestBattery() {
+        override fun newUmn(): UMN = openOnFile {
+            indices(idxHashCode)
+            sync { InMemoryGlobalLog().newClient() }
+        }
+    }
 
     @Test fun `a document pulled from another node reaches its indices`() {
         val log = InMemoryGlobalLog()

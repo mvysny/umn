@@ -2,6 +2,7 @@ package com.gitlab.mvysny.umn.core
 
 import com.gitlab.mvysny.umn.core.IndexDef.Companion.simple
 import org.slf4j.LoggerFactory
+import java.io.Closeable
 import java.util.*
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -33,21 +34,18 @@ import kotlin.reflect.KClass
  * either without the other (`R_mvstore_store_per_map`), for good, since a built index is never rebuilt. Replaying the record
  * doesn't heal it: [create] skips an existing document, [update] diffs against the stored one, [delete] returns on a missing
  * one. Writing the entries first would let a replay heal it, but readers would see a key ahead of its document on every
- * write. A change through a [com.gitlab.mvysny.umn.sync.SyncingUMN] commits both before it returns, narrowing the gap to a
+ * write. A change through a [UMN] with sync commits both before it returns, narrowing the gap to a
  * kill within that commit.
  *
- * @property delegate delegate all calls to the underlying UMN storage. Its [delegate][UMNLayer.delegate] chain must end in an
- * [MvstoreUMN], whose utility maps keep the indices; otherwise the constructor throws [IllegalStateException].
+ * @property store keeps the documents, and in its utility maps the indices.
  * @param indices pass the same set on every open: an index left out has its entries cleared, and is built anew once passed again.
  */
 internal class IndexingUMN(
-    override val delegate: UMNLayer,
+    internal val store: MvstoreUMN,
     indices: Set<IndexDef<*, *, *>>,
     private val dropUtilityMap: (String) -> Unit, // a parameter so that a test can make it fail
-) : UMNLayer {
-    constructor(delegate: UMNLayer, indices: Set<IndexDef<*, *, *>>) : this(delegate, indices, delegate.mvstoreUMN::dropUtilityMap)
-
-    internal val store: MvstoreUMN = delegate.mvstoreUMN
+) : Closeable {
+    constructor(store: MvstoreUMN, indices: Set<IndexDef<*, *, *>>) : this(store, indices, store::dropUtilityMap)
 
     /**
      * Prevents multiple threads from updating indices of a particular document at the same time.
@@ -105,13 +103,13 @@ internal class IndexingUMN(
         val names = indices.map { it.def.name }
         names.forEach { indexState.put(it, false) }
         // before the first entry: a crash mid-build must leave a state behind
-        commit()
+        store.commit()
         indices.forEach { it.clear() }
         val builders = indices.map { it.Builder() }
         var count = 0
-        for (id in delegate.getSequenceOfIDs()) {
+        for (id in store.getSequenceOfIDs()) {
             val document = try {
-                delegate.find(id, Any::class)
+                store.find(id, Any::class)
             } catch (e: Exception) {
                 log.error("Building indices $names: skipping document $id, which fails to load", e)
                 null
@@ -121,15 +119,15 @@ internal class IndexingUMN(
         }
         builders.forEach { it.write() }
         // a stored `true` must imply every entry above
-        commit()
+        store.commit()
         names.forEach { indexState.put(it, true) }
         log.info("Built indices $names over $count documents in ${System.currentTimeMillis() - start} ms")
     }
 
-    override fun create(document: Any, id: UUID): Boolean {
+    fun create(document: Any, id: UUID): Boolean {
         return indexUpdaterGlobalLock.withLock {
             val indexUpdates = prepareIndexUpdates(document, null)(id)
-            val created = delegate.create(document, id)
+            val created = store.create(document, id)
             if (created) {
                 indexUpdates.forEach { it() }
             }
@@ -137,15 +135,15 @@ internal class IndexingUMN(
         }
     }
 
-    override fun create(document: Any): UUID {
+    fun create(document: Any): UUID {
         return indexUpdaterGlobalLock.withLock {
             val prepared = prepareIndexUpdates(document, null)
-            val id = delegate.create(document)
+            val id = store.create(document)
             // the value IDs need the ID the write assigns: one that fails takes the document back out
             val indexUpdates = try {
                 prepared(id)
             } catch (t: Throwable) {
-                runCatching { delegate.delete(id) }.exceptionOrNull()?.let { t.addSuppressed(it) }
+                runCatching { store.delete(id) }.exceptionOrNull()?.let { t.addSuppressed(it) }
                 throw t
             }
             indexUpdates.forEach { it() }
@@ -163,30 +161,30 @@ internal class IndexingUMN(
         return { id -> prepared.map { it(id) } }
     }
 
-    override fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = delegate.find(id, clazz)
+    fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = store.find(id, clazz)
 
-    override fun exists(id: UUID): Boolean = delegate.exists(id)
+    fun exists(id: UUID): Boolean = store.exists(id)
 
-    override fun delete(id: UUID) {
+    fun delete(id: UUID) {
         indexUpdaterGlobalLock.withLock {
             val document: Any = find(id, Any::class) ?: return
             val indexUpdates = prepareIndexUpdates(null, document)(id)
-            delegate.delete(id)
+            store.delete(id)
             indexUpdates.forEach { it() }
         }
     }
 
-    override fun update(id: UUID, document: Any) {
+    fun update(id: UUID, document: Any) {
         indexUpdaterGlobalLock.withLock {
             val oldDoc: Any = get(id, Any::class)
             val indexUpdates = prepareIndexUpdates(document, oldDoc)(id)
-            delegate.update(id, document)
+            store.update(id, document)
             indexUpdates.forEach { it() }
         }
     }
 
     override fun close() {
-        delegate.close()
+        store.close()
     }
 
     /**
@@ -199,15 +197,21 @@ internal class IndexingUMN(
 
     @Suppress("UNCHECKED_CAST")
     public fun <K : Comparable<K>, D: Any, V: Any> getIndex(index: IndexDef<K, D, V>): IndexImpl<K, D, V> {
-        return indexMap[index.name] as IndexImpl<K, D, V>? ?: throw IllegalStateException("Unknown index $index, available indices: ${indexMap.keys}")
+        return indexMap[index.name] as IndexImpl<K, D, V>? ?: throw IllegalStateException("Unknown index $index, available indices: ${indexMap.keys}; pass it to UMN.open()'s indices()")
     }
 
-    override val typeToClassResolver: TypeToClassResolver
-        get() = delegate.typeToClassResolver
+    val typeToClassResolver: TypeToClassResolver
+        get() = store.typeToClassResolver
 
-    override fun findSerialized(id: UUID): SerializedDocument? = delegate.findSerialized(id)
+    fun findSerialized(id: UUID): SerializedDocument? = store.findSerialized(id)
 
-    override fun getSequenceOfIDs(): Sequence<UUID> = delegate.getSequenceOfIDs()
+    fun getSequenceOfIDs(): Sequence<UUID> = store.getSequenceOfIDs()
+
+    fun isEmpty(): Boolean = store.isEmpty()
+
+    fun <V : Any> get(id: UUID, clazz: KClass<V>): V = store.get(id, clazz)
+
+    fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> = store.getSequenceOfSerializedDocs()
 
     // @todo implement unique index
 }
@@ -400,9 +404,9 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
         val result = mutableMapOf<UUID, V>()
         var currentIndex = 0
         getSequenceOfIDs(forKeys).forEach { id ->
-            if (!result.containsKey(id) && indexing.delegate.exists(id)) {
+            if (!result.containsKey(id) && indexing.store.exists(id)) {
                 if (currentIndex in page) {
-                    val doc = indexing.delegate.find(id, def.valueType)
+                    val doc = indexing.store.find(id, def.valueType)
                     if (doc != null) result[id] = doc
                 }
                 currentIndex++
@@ -522,7 +526,7 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
      * @param forKeys only consider documents mapped to these keys.
      */
     public fun getSequenceOfDocs(forKeys: For<K>): Sequence<Pair<UUID, V>> = getSequenceOfIDs(forKeys).mapNotNull { id ->
-        val doc = indexing.delegate.find(id, def.valueType)
+        val doc = indexing.store.find(id, def.valueType)
         if (doc == null) null else id to doc
     }
 
@@ -543,7 +547,7 @@ public class IndexImpl<K : Comparable<K>, D: Any, V: Any> internal constructor(
      * Private since the sequence reflects modifications.
      */
     private fun getDescSequenceOfDocs(forKeys: For<K>): Sequence<Pair<UUID, V>> = getDescSequenceOfIDs(forKeys).mapNotNull { id ->
-        val doc = indexing.delegate.find(id, def.valueType)
+        val doc = indexing.store.find(id, def.valueType)
         if (doc == null) null else id to doc
     }
 

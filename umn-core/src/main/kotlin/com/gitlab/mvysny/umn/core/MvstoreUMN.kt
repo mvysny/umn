@@ -68,12 +68,13 @@ public object JavaDocumentSerializer : DocumentSerializer {
  *
  * @property store closed when this UMN is closed.
  */
-internal class MvstoreUMN(private val store: MVStore, private val serializer: DocumentSerializer,
-                 override val typeToClassResolver: TypeToClassResolver) : UMNLayer {
-    override val delegate: UMNLayer?
-        get() = null
-
-    override fun create(document: Any, id: UUID): Boolean
+internal open class MvstoreUMN(private val store: MVStore, private val serializer: DocumentSerializer,
+                 val typeToClassResolver: TypeToClassResolver) : Closeable {
+    /**
+     * Puts [document] under [id], unless a document is there already: applies a synced record.
+     * @return whether it put the document.
+     */
+    fun create(document: Any, id: UUID): Boolean
             = map.putIfAbsent(id, serialize(document)) == null
 
     override fun close() {
@@ -112,24 +113,24 @@ internal class MvstoreUMN(private val store: MVStore, private val serializer: Do
         return serializer.deserialize(typeToClassResolver.toClass(type), din) to type
     }
 
-    override fun create(document: Any): UUID {
+    fun create(document: Any): UUID {
         val id = UUID.randomUUID()
         map[id] = serialize(document)
         return id
     }
 
-    override fun <V : Any> find(id: UUID, clazz: KClass<V>): V? {
+    fun <V : Any> find(id: UUID, clazz: KClass<V>): V? {
         val bytes = map[id]
         return if (bytes == null) null else clazz.javaObjectType.cast(deserialize(bytes).first)
     }
 
-    override fun exists(id: UUID): Boolean = map.containsKey(id)
+    fun exists(id: UUID): Boolean = map.containsKey(id)
 
-    override fun update(id: UUID, document: Any) {
+    fun update(id: UUID, document: Any) {
         map.computeIfPresent(id) { _, _ -> serialize(document) } ?: throw IllegalArgumentException("Document with $id does not exist" )
     }
 
-    override fun delete(id: UUID) {
+    fun delete(id: UUID) {
         map.remove(id)
     }
 
@@ -141,10 +142,10 @@ internal class MvstoreUMN(private val store: MVStore, private val serializer: Do
 
     /**
      * Opens the utility map [name], creating it if there's none: a node-local map, never synced, where UMN's wrappers keep
-     * their state. A wrapper opens its own through its [delegate][UMNLayer.delegate] chain:
+     * their state:
      *
      * ```
-     * private val indexState: UtilityMap<String, Boolean> = delegate.mvstoreUMN.openUtilityMap("INDEX_STATE")
+     * private val indexState: UtilityMap<String, Boolean> = store.openUtilityMap("INDEX_STATE")
      * ```
      *
      * Taken names: `INDEX_STATE` and every `INDEX2_…` ([IndexingUMN], which drops an `INDEX2_` map whose index it isn't
@@ -188,11 +189,25 @@ internal class MvstoreUMN(private val store: MVStore, private val serializer: Do
     internal fun utilityMapNames(): Set<String> =
         store.mapNames.filter { it.startsWith(UTILITY_MAP_PREFIX) }.map { it.removePrefix(UTILITY_MAP_PREFIX) }.toSet()
 
-    override fun getSequenceOfIDs(): Sequence<UUID> = map.keyIterator(null).asSequence()
+    fun getSequenceOfIDs(): Sequence<UUID> = map.keyIterator(null).asSequence()
 
-    override fun findSerialized(id: UUID): SerializedDocument? = map[id]
+    fun findSerialized(id: UUID): SerializedDocument? = map[id]
 
-    override fun isEmpty(): Boolean = map.isEmpty()
+    fun isEmpty(): Boolean = map.isEmpty()
+
+    /**
+     * @throws IllegalArgumentException if there's no document [id].
+     */
+    fun <V : Any> get(id: UUID, clazz: KClass<V>): V = find(id, clazz) ?: throw IllegalArgumentException("No document with id $id")
+
+    /**
+     * Every document's ID and serialized form, read lazily, in no particular order; a document deleted while it is walked is
+     * left out. Open for a test that kills the walk midway.
+     */
+    open fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> = getSequenceOfIDs().mapNotNull { id ->
+        val doc = findSerialized(id)
+        if (doc == null) null else id to doc
+    }
 
     companion object {
         /**
@@ -213,27 +228,6 @@ internal class MvstoreUMN(private val store: MVStore, private val serializer: Do
         private val log = LoggerFactory.getLogger(MvstoreUMN::class.java)
     }
 }
-
-/**
- * Stores every write made so far, when an [MvstoreUMN] ends this chain; a no-op over any other store. A write that must never
- * be stored without an earlier one, to another map, goes after this call: MVStore alone stores map by map, and may keep the
- * later write and lose the earlier (`R_mvstore_store_per_map`).
- */
-internal fun UMNLayer.commit() {
-    generateSequence(this) { it.delegate }.filterIsInstance<MvstoreUMN>().firstOrNull()?.commit()
-}
-
-/**
- * The [MvstoreUMN] at the end of this [delegate][UMNLayer.delegate] chain, which keeps the utility maps.
- *
- * @throws IllegalStateException if the chain ends in another store.
- */
-internal val UMNLayer.mvstoreUMN: MvstoreUMN
-    get() {
-        val store = generateSequence(this) { it.delegate }.last()
-        check(store is MvstoreUMN) { "$store keeps no utility maps: end the UMN chain in an MvstoreUMN" }
-        return store
-    }
 
 /**
  * Starts the MVStore map name of each utility map, telling it from the documents' map.

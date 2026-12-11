@@ -278,10 +278,9 @@ entry per map.
 A utility map holds UMN's own state: index entries and their build state, the outgoing buffer, the
 log pointer. On {UMN}, every wrapper forwarded three methods to its delegate, an app could open or
 drop UMN's maps by name, and the interface carried H2's `DataType`. So {MvstoreUMN} owns them,
-through internal methods a wrapper reaches along its `delegate` chain (`UMN.mvstoreUMN`). UMN
-migrates its maps itself, as {IndexingUMN} drops the map of an index no longer passed
-(`D_build_index_on_open`), so an app never names one. Why not `internal` members on {UMN}: Kotlin
-allows none in an interface. Why not keep them public for an app's own node-local map: no app
+through internal methods each wrapper calls on the store it holds. UMN migrates its maps itself, as
+{IndexingUMN} drops the map of an index no longer passed (`D_build_index_on_open`), so an app never
+names one. Why not on the {UMN} facade: the wrappers below it never see it. Why not keep them public for an app's own node-local map: no app
 keeps one, and one can keep it in a store of its own. The cost: {IndexingUMN} and the sync run
 only over a chain ending in an {MvstoreUMN}, which `UMN.open()` builds (`D_one_facade`).
 
@@ -302,12 +301,13 @@ migration included.
 
 An app opens one {UMN}, a class, with what it keeps beside the documents:
 `UMN.open(file, …) { indices(…); sync { … } }`. The wrappers, {MvstoreUMN}, {IndexingUMN} and the
-sync, are internal, and {UMN.open} stacks them in the one order that works. Why not let the app
+sync, are internal, and {UMN.open} stacks them in the one order that works, each holding the one
+below it by its own type, so no other order compiles. Why not let the app
 stack them, as through 0.19: the order was a rule nothing checked. Indices over sync compiled, and
 indexed the node's own changes but never the records it pulled, as those apply below them, and a
 built index is never rebuilt (`D_build_index_on_open`). Two {IndexingUMN}s over one store dropped
-each other's maps, and a write to an inner wrapper bypassed the outer ones. Nor did a stack let an
-app add a wrapper of its own: a wrapper reaches the store's maps along its `delegate` chain
+each other's maps, and a write to an inner wrapper bypassed the outer ones. Nor could an app add a
+wrapper of its own: the wrappers keep their state in the store's internal maps
 (`D_store_owns_utility_maps`). Why not a fat {UMN} carrying the indices' and the sync's methods
 itself: one type mixing three concerns, where the facade hands out an index handle and the
 {Syncer}. Why does {UMN.syncer} throw rather than return null for a node opened without sync: an

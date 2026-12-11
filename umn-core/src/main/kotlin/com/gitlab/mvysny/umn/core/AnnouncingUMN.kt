@@ -1,5 +1,6 @@
 package com.gitlab.mvysny.umn.core
 
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.util.*
@@ -10,9 +11,10 @@ import kotlin.reflect.KClass
  * The operation takes effect even if the listener fails.
  *
  * Thread-safe.
- * @property listener notified of mutate operations.
+ * @property indexing every operation goes through it.
+ * @property listener notified of mutate operations; null announces nothing, for a node with no sync.
  */
-internal class AnnouncingUMN(override val delegate: UMNLayer, public val listener: Listener) : UMNLayer {
+internal class AnnouncingUMN(private val indexing: IndexingUMN, val listener: Listener?) : Closeable {
     /**
      * Listens on log events (on all mutation operations). May be called from multiple threads at once.
      */
@@ -29,38 +31,44 @@ internal class AnnouncingUMN(override val delegate: UMNLayer, public val listene
         public fun onRecord(logRecord: LogRecord)
     }
 
-    override fun create(document: Any, id: UUID): Boolean = delegate.create(document, id)
+    fun create(document: Any, id: UUID): Boolean = indexing.create(document, id)
 
-    override fun create(document: Any): UUID {
-        val id = delegate.create(document)
-        listener.onRecord(LogRecord.DocumentCreated(document, typeToClassResolver.toType(document.javaClass.kotlin), id))
+    fun create(document: Any): UUID {
+        val id = indexing.create(document)
+        listener?.onRecord(LogRecord.DocumentCreated(document, typeToClassResolver.toType(document.javaClass.kotlin), id))
         return id
     }
 
-    override fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = delegate.find(id, clazz)
+    fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = indexing.find(id, clazz)
 
-    override fun exists(id: UUID): Boolean = delegate.exists(id)
+    fun <V : Any> get(id: UUID, clazz: KClass<V>): V = indexing.get(id, clazz)
 
-    override fun update(id: UUID, document: Any) {
-        delegate.update(id, document)
-        listener.onRecord(LogRecord.DocumentUpdated(document, typeToClassResolver.toType(document.javaClass.kotlin), id))
+    fun exists(id: UUID): Boolean = indexing.exists(id)
+
+    fun update(id: UUID, document: Any) {
+        indexing.update(id, document)
+        listener?.onRecord(LogRecord.DocumentUpdated(document, typeToClassResolver.toType(document.javaClass.kotlin), id))
     }
 
-    override fun delete(id: UUID) {
-        delegate.delete(id)
-        listener.onRecord(LogRecord.DocumentDeleted(id))
+    fun delete(id: UUID) {
+        indexing.delete(id)
+        listener?.onRecord(LogRecord.DocumentDeleted(id))
     }
 
     override fun close() {
-        delegate.close()
+        indexing.close()
     }
 
-    override fun findSerialized(id: UUID): SerializedDocument? = delegate.findSerialized(id)
+    fun findSerialized(id: UUID): SerializedDocument? = indexing.findSerialized(id)
 
-    override val typeToClassResolver: TypeToClassResolver
-        get() = delegate.typeToClassResolver
+    val typeToClassResolver: TypeToClassResolver
+        get() = indexing.typeToClassResolver
 
-    override fun getSequenceOfIDs(): Sequence<UUID> = delegate.getSequenceOfIDs()
+    fun getSequenceOfIDs(): Sequence<UUID> = indexing.getSequenceOfIDs()
+
+    fun isEmpty(): Boolean = indexing.isEmpty()
+
+    fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> = indexing.getSequenceOfSerializedDocs()
 }
 
 /**
@@ -78,13 +86,13 @@ public sealed class LogRecord(public open val id: UUID) {
      * Applies this record to the [umn]: it either creates a ducment with given ID, updates it or deletes it, based on the
      * type of this record.
      */
-    internal abstract fun applyTo(umn: UMNLayer)
+    internal abstract fun applyTo(umn: IndexingUMN)
 
     /**
      * A [document] with given [type] has been created.
      */
     public data class DocumentCreated(val document: Any, val type: DocType, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMNLayer) {
+        override fun applyTo(umn: IndexingUMN) {
             umn.create(document, id)
         }
 
@@ -110,11 +118,11 @@ public sealed class LogRecord(public open val id: UUID) {
     }
 
     /**
-     * Optimizes initial log population of the SyncingUMN.
+     * Optimizes the initial population of a node's outgoing buffer.
      * @property serializedDocumentWithType serialized document
      */
     public class DocumentCreated2(public val serializedDocumentWithType: SerializedDocument, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMNLayer) {
+        override fun applyTo(umn: IndexingUMN) {
             throw IllegalStateException("Should not be called")
         }
 
@@ -132,7 +140,7 @@ public sealed class LogRecord(public open val id: UUID) {
      * A document with given [id] has been deleted.
      */
     public data class DocumentDeleted(override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMNLayer) {
+        override fun applyTo(umn: IndexingUMN) {
             umn.delete(id)
         }
 
@@ -151,7 +159,7 @@ public sealed class LogRecord(public open val id: UUID) {
      * A document with [id] and given [type] has been updated to [document].
      */
     public data class DocumentUpdated(val document: Any, val type: DocType, override val id: UUID) : LogRecord(id) {
-        override fun applyTo(umn: UMNLayer) {
+        override fun applyTo(umn: IndexingUMN) {
             if (umn.exists(id)) {
                 umn.update(id, document)
             }

@@ -14,10 +14,10 @@ import kotlin.test.expect
 
 class MutationLogTest {
     @Nested inner class InMemory : MutationLogTestBattery() {
-        override fun newStorage(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+        override fun newStorage(): MvstoreUMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
     }
     @Nested inner class OnMvstore : MutationLogTestBattery() {
-        override fun newStorage(): UMNLayer = createMvstoreUMN()
+        override fun newStorage(): MvstoreUMN = createMvstoreUMN()
     }
 
     @Nested inner class KillMidPopulation {
@@ -29,12 +29,12 @@ class MutationLogTest {
          * makes, then the kill.
          * @return the documents' IDs.
          */
-        private fun killMidPopulation(populate: (UMNLayer) -> Unit): List<UUID> {
+        private fun killMidPopulation(populate: (MvstoreUMN) -> Unit): List<UUID> {
             val store = MVStore.Builder().fileName(file.path).autoCommitDisabled().open()
-            val node = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
+            val node = KilledMidWalk(store, after = 50)
             val ids = (1..100).map { node.create("doc $it") }
             node.commit()
-            assertFailsWith<KilledException> { populate(KilledMidWalk(node, after = 50)) }
+            assertFailsWith<KilledException> { populate(node) }
             store.closeImmediately()
             return ids
         }
@@ -71,13 +71,13 @@ class MutationLogTest {
 internal class KilledException : RuntimeException("simulated kill")
 
 /**
- * Walks the documents of [delegate], [MvstoreUMN.commit]s after the [after]th and throws [KilledException].
+ * A store whose walk over its documents [commit]s after the [after]th, then throws [KilledException].
  */
-internal class KilledMidWalk(override val delegate: MvstoreUMN, private val after: Int) : UMNLayer by delegate {
+internal class KilledMidWalk(store: MVStore, private val after: Int) : MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver) {
     override fun getSequenceOfSerializedDocs(): Sequence<Pair<UUID, SerializedDocument>> =
-        delegate.getSequenceOfSerializedDocs().withIndex().map { (index, doc) ->
+        super.getSequenceOfSerializedDocs().withIndex().map { (index, doc) ->
             if (index == after) {
-                delegate.commit()
+                commit()
                 throw KilledException()
             }
             doc
@@ -91,9 +91,9 @@ abstract class MutationLogTestBattery {
     /**
      * Returns a new empty storage.
      */
-    internal abstract fun newStorage(): UMNLayer
+    internal abstract fun newStorage(): MvstoreUMN
 
-    private lateinit var storage: UMNLayer
+    private lateinit var storage: MvstoreUMN
     @BeforeEach fun createStorage() { storage = newStorage() }
     @AfterEach fun closeStorage() { storage.close() }
     @Nested inner class InitialPopulation {

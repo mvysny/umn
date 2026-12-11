@@ -14,12 +14,20 @@ import kotlin.test.assertContains
 import kotlin.test.expect
 
 class MvstoreUMNTest {
-    @Nested inner class InMemoryTests : GenericUmnTestBattery() {
-        override fun newUmn(): UMNLayer = MvstoreUMN(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver)
+    @Nested inner class InMemoryUtilityMaps : UtilityMapTestBattery() {
+        override fun newStore(): MvstoreUMN = MvstoreUMN(MVStore.open(null), JavaDocumentSerializer, AutoTypeResolver)
     }
 
-    @Nested inner class FileBasedTests : GenericUmnTestBattery() {
-        override fun newUmn(): UMNLayer = createMvstoreUMN()
+    @Nested inner class FileBasedUtilityMaps : UtilityMapTestBattery() {
+        override fun newStore(): MvstoreUMN = createMvstoreUMN()
+    }
+
+    @Test fun `re-creating same document does nothing`() {
+        MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).use { store ->
+            val id = store.create("testing document")
+            expect(false) { store.create("foo", id) }
+            expect("testing document") { store.get(id, String::class) }
+        }
     }
 
     @Test fun `threads opening a new utility map at once all write into one map`() {

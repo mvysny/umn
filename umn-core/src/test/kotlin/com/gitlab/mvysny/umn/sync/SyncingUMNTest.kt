@@ -19,6 +19,18 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * A node over [store], in memory unless given one, syncing through [clientProvider]; started already when [start].
+ */
+private fun syncingNode(store: MVStore = MVStore.open(null), start: Boolean = false, forceRestartSync: Boolean = false,
+                        backoff: Backoff = Backoff(), indices: Set<IndexDef<*, *, *>> = setOf(),
+                        clientProvider: () -> GlobalLogClient): UMN =
+    UMN.open(store, JavaDocumentSerializer, AutoTypeResolver) {
+        indices(indices)
+        sync(forceRestartSync, clientProvider)
+        this.backoff = backoff
+    }.apply { if (start) syncer.start() }
+
 class SyncingUMNTest {
     private lateinit var log: InMemoryGlobalLog
     @BeforeEach fun createLog() { log = InMemoryGlobalLog() }
@@ -26,22 +38,10 @@ class SyncingUMNTest {
     private fun idsInGlobalLog(): Set<UUID> =
         log.log.map { LogRecord.fromByteArray(it, JavaDocumentSerializer, AutoTypeResolver)!!.id }.toSet()
 
-    /**
-     * The syncer isn't started: a running one applies the node's own records back, so a document deleted right after its
-     * create can come back with the create's echo, until the delete's own echo arrives.
-     */
-    @Nested inner class Generic : GenericUmnTestBattery() {
-        override fun newUmn(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer)
-    }
-
     @Nested inner class TestsWithSyncSendingDelayedAcks {
-        private lateinit var umn: SyncingUMN
+        private lateinit var umn: UMN
         @BeforeEach fun createUmn() {
-            umn = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing(
-                { log.newClient().withDelayedAck() },
-                JavaDocumentSerializer,
-                true
-            )
+            umn = syncingNode(start = true) { log.newClient().withDelayedAck() }
         }
         @AfterEach fun closeUmn() { umn.close() }
 
@@ -58,9 +58,9 @@ class SyncingUMNTest {
          * The client the syncer took last.
          */
         @Volatile private var client: GlobalLogClient? = null
-        private lateinit var umn: SyncingUMN
+        private lateinit var umn: UMN
         @BeforeEach fun createUmn() {
-            umn = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ newClient().also { client = it } }, JavaDocumentSerializer)
+            umn = syncingNode { newClient().also { client = it } }
         }
         @AfterEach fun closeUmn() { umn.close() }
 
@@ -128,10 +128,9 @@ class SyncingUMNTest {
          * Every new client's [GlobalLogClient.start] throws this; null connects.
          */
         @Volatile private var startFailure: Exception? = null
-        private lateinit var umn: SyncingUMN
+        private lateinit var umn: UMN
         private fun createUmn(backoff: Backoff) {
-            umn = Syncer(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), JavaDocumentSerializer,
-                { FailingClient(log.newClient(), startFailure).also { clients.add(it) } }, false, backoff).syncingUMN
+            umn = syncingNode(backoff = backoff) { FailingClient(log.newClient(), startFailure).also { clients.add(it) } }
         }
         @BeforeEach fun createUmn() { createUmn(Backoff(10, 50)) }
         @AfterEach fun closeUmn() { umn.close() }
@@ -188,10 +187,9 @@ class SyncingUMNTest {
          */
         @Volatile private var startFailure: Exception? = null
         private val statuses = CopyOnWriteArrayList<SyncerStatus>()
-        private lateinit var umn: SyncingUMN
+        private lateinit var umn: UMN
         @BeforeEach fun createUmn() {
-            umn = Syncer(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), JavaDocumentSerializer,
-                { FailingClient(log.newClient(), startFailure).also { clients.add(it) } }, false, Backoff(10, 50)).syncingUMN
+            umn = syncingNode(backoff = Backoff(10, 50)) { FailingClient(log.newClient(), startFailure).also { clients.add(it) } }
             umn.syncer.setStatusListener { statuses.add(it) }
         }
         @AfterEach fun closeUmn() { umn.close() }
@@ -265,15 +263,13 @@ class SyncingUMNTest {
         private val idxValueId = IndexDef<String, String, String>("valueId", { doc -> setOf(doc) }, String::class,
             String::class, { id, doc -> if (broken && doc == "poison-value-id") throw RuntimeException("simulated") else id })
         private val statuses = CopyOnWriteArrayList<SyncerStatus>()
-        private lateinit var indexing: IndexingUMN
-        private lateinit var node: SyncingUMN
-        private lateinit var other: SyncingUMN
+        private lateinit var node: UMN
+        private lateinit var other: UMN
         @BeforeEach fun createUmns() {
-            indexing = IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), setOf(idx, idxValueId))
-            node = Syncer(indexing, JavaDocumentSerializer, { log.newClient() }, false, Backoff(10, 50)).syncingUMN
+            node = syncingNode(backoff = Backoff(10, 50), indices = setOf(idx, idxValueId)) { log.newClient() }
             node.syncer.setStatusListener { statuses.add(it) }
             node.syncer.start()
-            other = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer, true)
+            other = syncingNode(start = true) { log.newClient() }
         }
         @AfterEach fun closeUmns() {
             other.close()
@@ -293,19 +289,19 @@ class SyncingUMNTest {
 
             broken = false
             expectAsync(true) { node.exists(poison) && node.exists(after) }
-            expect(poison to "poison") { indexing.getIndex(idx).findFirstDoc(For.Key("poison")) }
+            expect(poison to "poison") { node.index(idx).findFirstDoc(For.Key("poison")) }
         }
 
         @Test fun `a record whose value ID fails writes nothing while it stalls, and is indexed in full once fixed`() {
             val poison = other.create("poison-value-id")
             expectAsync(true) { stalls().size >= 2 }
             expect(false) { node.exists(poison) }
-            expect(true) { indexing.getIndex(idx).isEmpty() }
+            expect(true) { node.index(idx).isEmpty() }
 
             broken = false
             expectAsync(true) { node.exists(poison) }
-            expect(poison to "poison-value-id") { indexing.getIndex(idx).findFirstDoc(For.Key("poison-value-id")) }
-            expect(poison to "poison-value-id") { indexing.getIndex(idxValueId).findFirstDoc(For.Key("poison-value-id")) }
+            expect(poison to "poison-value-id") { node.index(idx).findFirstDoc(For.Key("poison-value-id")) }
+            expect(poison to "poison-value-id") { node.index(idxValueId).findFirstDoc(For.Key("poison-value-id")) }
         }
     }
 
@@ -319,7 +315,7 @@ class SyncingUMNTest {
         @TempDir lateinit var dir: File
 
         @Test fun `pendingChanges counts the local changes the global log lacks`() {
-            MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer).use { umn ->
+            syncingNode { log.newClient() }.use { umn ->
                 repeat(3) { umn.create("doc $it") }
                 expect(3L) { umn.syncer.pendingChanges }
                 umn.syncer.start()
@@ -330,17 +326,17 @@ class SyncingUMNTest {
 
         @Test fun `pulledRecords counts the records applied, own echoes included, and carries over a restart`() {
             val path = File(dir, "node").path
-            val other = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer, true)
+            val other = syncingNode(start = true) { log.newClient() }
             try {
                 repeat(2) { other.create("other $it") }
-                createMvstoreUMN(path).syncing({ log.newClient() }, JavaDocumentSerializer).use { node ->
+                syncingNode(MVStore.open(path)) { log.newClient() }.use { node ->
                     expect(0L) { node.syncer.pulledRecords }
                     node.create("own")
                     node.syncer.start()
                     expectAsync(3L) { node.syncer.pulledRecords }
                 }
                 other.create("other 2")
-                createMvstoreUMN(path).syncing({ log.newClient() }, JavaDocumentSerializer).use { node ->
+                syncingNode(MVStore.open(path)) { log.newClient() }.use { node ->
                     expect(3L) { node.syncer.pulledRecords }
                     node.syncer.start()
                     expectAsync(4L) { node.syncer.pulledRecords }
@@ -362,7 +358,7 @@ class SyncingUMNTest {
                 // between ROOT2 and the log pointer: a store spends milliseconds walking them, in which the puller applies
                 // records and moves the pointer past them (`R_mvstore_store_per_map`)
                 repeat(3000) { node.openUtilityMap<Long, Long>("filler$it") }
-                val syncer = Syncer(node, JavaDocumentSerializer, { EndlessLogClient() }, false)
+                val syncer = Syncer(IndexingUMN(node, setOf()), JavaDocumentSerializer, { EndlessLogClient() }, false)
                 val pointer = node.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
                 syncer.start()
                 expectAsync(true) { (pointer.find(false) ?: 0L) > 0L }
@@ -381,10 +377,11 @@ class SyncingUMNTest {
         }
 
         @Test fun `the pointer catches up with an idle log, and is saved on stop`() {
-            val other = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer, true)
-            val node = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
-            val umn = node.syncing({ log.newClient() }, JavaDocumentSerializer, true)
-            val pointer = node.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
+            val other = syncingNode(start = true) { log.newClient() }
+            val store = MVStore.open(null)
+            val umn = syncingNode(store, start = true) { log.newClient() }
+            // a second view of the node's store, for its log pointer
+            val pointer = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver).openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
             try {
                 val ids = (1..3).map { other.create("doc $it") }
                 expectAsync(true) { ids.all { umn.exists(it) } }
@@ -429,14 +426,14 @@ class SyncingUMNTest {
          * Starts the node without `forceRestartSync`.
          */
         private fun expectTheNewLogPulledWhole() {
-            createMvstoreUMN(file.path).syncing({ log.newClient() }, JavaDocumentSerializer, true).use { umn ->
+            syncingNode(MVStore.open(file.path), start = true) { log.newClient() }.use { umn ->
                 expectAsync(true) { umn.exists(a) && umn.exists(b) }
             }
         }
 
         @Test fun `killed before the syncer starts, the next start pulls the new log from 0`() {
             val store = openStore()
-            val syncer = Syncer(MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver), JavaDocumentSerializer, { log.newClient() }, true)
+            val syncer = Syncer(IndexingUMN(MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver), setOf()), JavaDocumentSerializer, { log.newClient() }, true)
             store.closeImmediately()
             syncer.close()
             expectTheNewLogPulledWhole()
@@ -445,7 +442,7 @@ class SyncingUMNTest {
         @Test fun `killed mid-repopulation, the next start pulls the new log from 0`() {
             val store = openStore()
             assertFailsWith<KilledException> {
-                Syncer(KilledMidWalk(MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver), after = 50), JavaDocumentSerializer, { log.newClient() }, true)
+                Syncer(IndexingUMN(KilledMidWalk(store, after = 50), setOf()), JavaDocumentSerializer, { log.newClient() }, true)
             }
             store.closeImmediately()
             expectTheNewLogPulledWhole()
@@ -456,10 +453,10 @@ class SyncingUMNTest {
         @TempDir lateinit var dir: File
         private val file: File get() = File(dir, "node")
         private lateinit var store: MVStore
-        private lateinit var umn: SyncingUMN
+        private lateinit var umn: UMN
         @BeforeEach fun createUmn() {
             store = MVStore.Builder().fileName(file.path).autoCommitDisabled().open()
-            umn = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer)
+            umn = syncingNode(store) { log.newClient() }
         }
         @AfterEach fun closeUmn() { umn.close() }
 
@@ -519,7 +516,7 @@ class SyncingUMNTest {
         }
 
         @Test fun `a batch over a UMN that doesn't sync commits as it returns`() {
-            val plain = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
+            val plain = UMN.open(store, JavaDocumentSerializer, AutoTypeResolver)
             plain.batch { plain.create("a") }
             expect(false) { store.hasUnsavedChanges() }
         }
@@ -527,13 +524,9 @@ class SyncingUMNTest {
 
     @Nested inner class ForceRestartSyncRelatedTests {
         private val tempFile = File.createTempFile("tmp", null).absolutePath
-        private lateinit var umn: SyncingUMN
-        private fun createUMN(forceRestartSync: Boolean): SyncingUMN = createMvstoreUMN(tempFile).syncing(
-            { log.newClient() },
-            JavaDocumentSerializer,
-            true,
-            forceRestartSync
-        )
+        private lateinit var umn: UMN
+        private fun createUMN(forceRestartSync: Boolean): UMN =
+            syncingNode(MVStore.open(tempFile), start = true, forceRestartSync = forceRestartSync) { log.newClient() }
         @BeforeEach fun createUmn() { umn = createUMN(false) }
         @AfterEach fun closeUmn() { umn.close() }
 

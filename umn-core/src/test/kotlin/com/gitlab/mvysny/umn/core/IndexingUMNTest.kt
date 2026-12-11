@@ -14,7 +14,7 @@ abstract class IndexingUmnTestBattery {
     /**
      * Returns a new empty storage; every test wraps its own in an [IndexingUMN].
      */
-    internal abstract fun newStorage(): UMNLayer
+    internal abstract fun newStorage(): MvstoreUMN
 
     private val idxIdentity = IndexDef.simple<String, String>("identity", { doc -> setOf(doc) }, String::class)
     private val idxLength = IndexDef.simple<Int, String>("length", { doc -> setOf(doc.length) }, String::class)
@@ -725,9 +725,9 @@ abstract class IndexingUmnTestBattery {
 
     @Nested inner class BuildOnOpen {
         private val storage = newStorage()
-        private val indexState: UtilityMap<String, Boolean> get() = storage.mvstoreUMN.openUtilityMap("INDEX_STATE")
+        private val indexState: UtilityMap<String, Boolean> get() = storage.openUtilityMap("INDEX_STATE")
         private fun indexStore(name: String): UtilityMap<String, Array<UUID>> =
-            storage.mvstoreUMN.openUtilityMap("INDEX2_$name", CompositeKeyDataType())
+            storage.openUtilityMap("INDEX2_$name", CompositeKeyDataType())
 
         private fun IndexingUMN.ids(index: IndexDef<String, String, String>, key: String): Set<UUID> =
             getIndex(index).findAllIDs(For.Key(key))
@@ -784,7 +784,7 @@ abstract class IndexingUmnTestBattery {
         @Test fun `a dropped index is cleared, and built anew once passed again`() {
             val a = IndexingUMN(storage, setOf(idxIdentity, idxLength)).create("a")
             val bb = IndexingUMN(storage, setOf(idxIdentity)).create("bb")
-            expect(true) { storage.mvstoreUMN.openUtilityMap<Int, Array<UUID>>("INDEX2_length", CompositeKeyDataType()).isEmpty() }
+            expect(true) { storage.openUtilityMap<Int, Array<UUID>>("INDEX2_length", CompositeKeyDataType()).isEmpty() }
             expect(null) { indexState.find("length") }
             val umn = IndexingUMN(storage, setOf(idxIdentity, idxLength))
             expect(setOf(a)) { umn.getIndex(idxLength).findAllIDs(For.Key(1)) }
@@ -804,9 +804,9 @@ abstract class IndexingUmnTestBattery {
             IndexingUMN(storage, setOf(idxIdentity, idxLength)).create("a")
             indexState.clear()
             IndexingUMN(storage, setOf(idxLength))
-            expect(false) { "INDEX2_identity" in storage.mvstoreUMN.utilityMapNames() }
-            expect(true) { "INDEX2_length" in storage.mvstoreUMN.utilityMapNames() }
-            expect(true) { "INDEX_STATE" in storage.mvstoreUMN.utilityMapNames() }
+            expect(false) { "INDEX2_identity" in storage.utilityMapNames() }
+            expect(true) { "INDEX2_length" in storage.utilityMapNames() }
+            expect(true) { "INDEX_STATE" in storage.utilityMapNames() }
         }
 
         @Test fun `builds the entries that indexing on create writes, for every key type`() {
@@ -930,30 +930,13 @@ class IndexingUMNTest {
         expect("IndexDef(name='identity')") { idx.toString() }
     }
 
-    // doesn't test the indexing capabilities per se; it tests whether the IndexingUMN still behaves as a proper UMN storage.
-    @Nested inner class BasicTests {
-        @Nested inner class InMemory : GenericUmnTestBattery() {
-            override fun newUmn(): UMNLayer {
-                val indices = setOf(IndexDef.simple("identityHashCode", { doc -> setOf(System.identityHashCode(doc)) }, Any::class))
-                return IndexingUMN(MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver), indices)
-            }
-        }
-        @Nested inner class OnMvstore : GenericUmnTestBattery() {
-            override fun newUmn(): UMNLayer {
-                val indices = setOf(IndexDef.simple("identityHashCode", { doc -> setOf(System.identityHashCode(doc)) }, Any::class))
-                val mvstore = createMvstoreUMN()
-                return IndexingUMN(mvstore, indices)
-            }
-        }
-    }
-
     // tests the indexing capabilities of the IndexingUMN
     @Nested inner class IndexTests {
         @Nested inner class InMemory : IndexingUmnTestBattery() {
-            override fun newStorage(): UMNLayer = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
+            override fun newStorage(): MvstoreUMN = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
         }
         @Nested inner class OnMvstore : IndexingUmnTestBattery() {
-            override fun newStorage(): UMNLayer = createMvstoreUMN()
+            override fun newStorage(): MvstoreUMN = createMvstoreUMN()
         }
     }
 }

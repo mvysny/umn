@@ -82,12 +82,8 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
 }
 
 /**
- * Polls given [globalLogClient] for new records and stores them into the [umn].
- *
- * WARNING: make sure to NOT to pass the [AnnouncingUMN] in as the value of [umn],
- * since replaying of the ops will trigger the [AnnouncingUMN.listener] which will
- * in turn publish the change into the log, which will in turn notify this class,
- * which will in turn replay the op which will trigger the [AnnouncingUMN.listener] ... etc.
+ * Polls given [globalLogClient] for new records and stores them into the [umn], below the [AnnouncingUMN]: a record applied
+ * there would be announced, and sent back to the global log.
  *
  * Note: items already applied in this UMN will too be published via [GlobalLogPusher],
  * pulled via this class and applied back to the UMN. This is fine since
@@ -111,7 +107,7 @@ internal class Backoff(val initialMillis: Long = 1000L, val maxMillis: Long = 60
  * @param globalLogClient not closed by this class
  * @param onPulled hears [currentPtr] after each record applied, on the client's thread.
  */
-private class GlobalLogPuller(val umn: UMNLayer, private val globalLogClient: GlobalLogClient,
+private class GlobalLogPuller(val umn: IndexingUMN, private val globalLogClient: GlobalLogClient,
                               val documentSerializer: DocumentSerializer,
                               val typeToClassResolver: TypeToClassResolver,
                               private val currentLogPointer: UtilityMap<Boolean, Long>,
@@ -159,7 +155,7 @@ private class GlobalLogPuller(val umn: UMNLayer, private val globalLogClient: Gl
     }
 
     private fun save() {
-        umn.commit()
+        umn.store.commit()
         currentLogPointer.put(false, currentPtr)
         savedPtr = currentPtr
         savedAtNanos = System.nanoTime()
@@ -179,41 +175,6 @@ private class GlobalLogPuller(val umn: UMNLayer, private val globalLogClient: Gl
  * How often a [GlobalLogPuller] saves its pointer: as often as MVStore's default auto-commit stores anyway.
  */
 private const val POINTER_SAVE_INTERVAL_NANOS = 1_000_000_000L
-
-/**
- * Wraps the receiver in the sync [UMN.Options.sync] documents; started already when [autoStart].
- */
-internal fun UMNLayer.syncing(clientProvider: () -> GlobalLogClient, serializer: DocumentSerializer, autoStart: Boolean = false, forceRestartSync: Boolean = false): SyncingUMN {
-    val syncingUMN = Syncer(this, serializer, clientProvider, forceRestartSync).syncingUMN
-    if (autoStart) {
-        syncingUMN.syncer.start()
-    }
-    return syncingUMN
-}
-
-/**
- * [UMN.batch], over whichever sync this chain holds, if any.
- */
-internal fun <T> UMNLayer.batch(block: () -> T): T {
-    val log = generateSequence(this) { it.delegate }.filterIsInstance<AnnouncingUMN>().firstNotNullOfOrNull { it.listener as? MutationLog }
-    if (log != null) return log.batch(block)
-    try {
-        return block()
-    } finally {
-        commit()
-    }
-}
-
-/**
- * Syncs all documents as they are modified in this UMN. To start the synchronization, call [Syncer.start].
- */
-internal class SyncingUMN(override val delegate: AnnouncingUMN, val syncer: Syncer) : UMNLayer by delegate {
-    override fun close() {
-        syncer.close()
-        syncer.awaitClose()
-        delegate.close()
-    }
-}
 
 /**
  * Thread-safe syncer syncing given UMN. A [UMN] opened with [UMN.Options.sync] holds one, its [UMN.syncer]; call [start] to start syncing.
@@ -239,7 +200,7 @@ internal class SyncingUMN(override val delegate: AnnouncingUMN, val syncer: Sync
  * Always pass `false` here unless you know what you're doing!
  * @param backoff shortened by tests only.
  */
-public class Syncer internal constructor(private val underlyingUMN: UMNLayer,
+public class Syncer internal constructor(private val indexing: IndexingUMN,
                                   serializer: DocumentSerializer,
                                   private val clientProvider: ()->GlobalLogClient,
                                   forceRestartSync: Boolean,
@@ -249,12 +210,12 @@ public class Syncer internal constructor(private val underlyingUMN: UMNLayer,
      * rewrites only an open map's pages, so on a node whose sync never starts, the map's page would pin its chunk in the
      * file, and keep the background writer rewriting around it (`R_mvstore_unopened_map_pins`).
      */
-    private val logPointer: UtilityMap<Boolean, Long> = underlyingUMN.mvstoreUMN.openUtilityMap("CURRENT_LOG_PTR")
+    private val logPointer: UtilityMap<Boolean, Long> = indexing.store.openUtilityMap("CURRENT_LOG_PTR")
 
     /**
      * buffer which stores outgoing changes until they are correctly transmitted over [GlobalLogClient] (produced by [clientProvider]).
      */
-    private val mutationLog = MutationLog(underlyingUMN, "OUTGOING_BUFFER", serializer, forceRestartSync) {
+    internal val mutationLog = MutationLog(indexing.store, "OUTGOING_BUFFER", serializer, forceRestartSync) {
         // a refilled buffer is for a new server, whose log starts at 0: `D_refill_rewinds`
         logPointer.put(false, null)
     }
@@ -280,13 +241,6 @@ public class Syncer internal constructor(private val underlyingUMN: UMNLayer,
     private val eventLoop = Executors.newSingleThreadExecutor()
     //guarded-by: run in eventLoop
     private var loop: SyncLoop? = null
-
-    private val announcingUMN = AnnouncingUMN(underlyingUMN, mutationLog)
-    /**
-     * Use this UMN to interact with the database. All actions done on this UMN will be stored in the mutation log
-     * and synced (once the syncing is [start]ed).
-     */
-    internal val syncingUMN: SyncingUMN = SyncingUMN(announcingUMN, this)
 
     /**
      * What the syncer is doing right now; changes on the syncer's own thread, as [setStatusListener] hears it.
@@ -433,7 +387,7 @@ public class Syncer internal constructor(private val underlyingUMN: UMNLayer,
                     client.closeQuietly()
                     return
                 }
-                puller = GlobalLogPuller(underlyingUMN, client, mutationLog.serializer, underlyingUMN.typeToClassResolver, logPointer) {
+                puller = GlobalLogPuller(indexing, client, mutationLog.serializer, indexing.typeToClassResolver, logPointer) {
                     pulledRecords = it
                 }
                 pusher = GlobalLogPusher(client, mutationLog.fifolog)

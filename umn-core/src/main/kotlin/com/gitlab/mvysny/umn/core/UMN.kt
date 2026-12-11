@@ -1,10 +1,8 @@
 package com.gitlab.mvysny.umn.core
 
+import com.gitlab.mvysny.umn.sync.Backoff
 import com.gitlab.mvysny.umn.sync.GlobalLogClient
-import com.gitlab.mvysny.umn.sync.SyncingUMN
 import com.gitlab.mvysny.umn.sync.Syncer
-import com.gitlab.mvysny.umn.sync.batch
-import com.gitlab.mvysny.umn.sync.syncing
 import org.h2.mvstore.MVStore
 import java.io.Closeable
 import java.io.File
@@ -30,45 +28,45 @@ import kotlin.reflect.KClass
  * Thread-safe.
  */
 public class UMN private constructor(
-    private val top: UMNLayer,
-    private val indexing: IndexingUMN?,
-    private val syncing: SyncingUMN?,
+    private val indexing: IndexingUMN,
+    private val announcing: AnnouncingUMN,
+    private val sync: Syncer?,
 ) : Closeable {
     /**
      * Stores [document] under a new ID, which it returns.
      */
-    public fun create(document: Any): UUID = top.create(document)
+    public fun create(document: Any): UUID = announcing.create(document)
 
     /**
      * @param clazz only casts: the type stored with the document decides what it deserializes into.
      */
-    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = top.find(id, clazz)
+    public fun <V : Any> find(id: UUID, clazz: KClass<V>): V? = announcing.find(id, clazz)
 
     /**
      * @param clazz only casts: the type stored with the document decides what it deserializes into.
      * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = top.get(id, clazz)
+    public fun <V : Any> get(id: UUID, clazz: KClass<V>): V = announcing.get(id, clazz)
 
-    public fun exists(id: UUID): Boolean = top.exists(id)
+    public fun exists(id: UUID): Boolean = announcing.exists(id)
 
     /**
      * @throws IllegalArgumentException if there's no document [id].
      */
-    public fun update(id: UUID, document: Any): Unit = top.update(id, document)
+    public fun update(id: UUID, document: Any): Unit = announcing.update(id, document)
 
     /**
      * Deletes the document [id]; does nothing if there's none.
      */
-    public fun delete(id: UUID): Unit = top.delete(id)
+    public fun delete(id: UUID): Unit = announcing.delete(id)
 
     /**
      * Every document's ID, in no particular order, read lazily. Documents may be changed or deleted while it is walked; it
      * doesn't see that, so it may return the ID of a document deleted meanwhile.
      */
-    public fun getSequenceOfIDs(): Sequence<UUID> = top.getSequenceOfIDs()
+    public fun getSequenceOfIDs(): Sequence<UUID> = announcing.getSequenceOfIDs()
 
-    public fun isEmpty(): Boolean = top.isEmpty()
+    public fun isEmpty(): Boolean = announcing.isEmpty()
 
     /**
      * Runs [block], committing its changes once, as it returns, rather than each as it's made: for many changes in a row,
@@ -85,41 +83,55 @@ public class UMN private constructor(
      * nest, the outermost committing; changes other threads make meanwhile commit each. Without sync, [block] runs and then
      * commits.
      */
-    public fun <T> batch(block: () -> T): T = top.batch(block)
+    public fun <T> batch(block: () -> T): T {
+        val log = sync?.mutationLog
+        if (log != null) return log.batch(block)
+        try {
+            return block()
+        } finally {
+            indexing.store.commit()
+        }
+    }
 
     /**
      * The index [def], to look documents up by its keys.
      * @throws IllegalStateException if [open] wasn't given [def].
      */
     public fun <K : Comparable<K>, D : Any, V : Any> index(def: IndexDef<K, D, V>): IndexImpl<K, D, V> =
-        checkNotNull(indexing) { "$def: this UMN was opened with no indices; pass them to UMN.open()'s indices()" }.getIndex(def)
+        indexing.getIndex(def)
 
     /**
      * Starts and stops the sync, and tells how far it got.
      * @throws IllegalStateException if [open] wasn't given a sync.
      */
     public val syncer: Syncer
-        get() = checkNotNull(syncing) { "This UMN was opened with no sync; pass UMN.open() a sync { }" }.syncer
+        get() = checkNotNull(sync) { "This UMN was opened with no sync; pass UMN.open() a sync { }" }
 
     /**
      * Stops the sync, if any, then closes the store.
      */
     override fun close() {
-        top.close()
+        sync?.apply {
+            close()
+            awaitClose()
+        }
+        announcing.close()
     }
 
     /**
      * What [UMN.open] keeps beside the documents: indices, and a sync with a global log.
      */
     public class Options internal constructor() {
-        internal var indices: Set<IndexDef<*, *, *>>? = null
+        internal var indices: Set<IndexDef<*, *, *>> = setOf()
         internal var clientProvider: (() -> GlobalLogClient)? = null
         internal var forceRestartSync: Boolean = false
+        internal var backoff: Backoff = Backoff()
 
         /**
          * Keeps [indices] in step with every change, the synced ones included. [UMN.open] builds each one not built yet,
          * walking every document once, before it returns (`D_build_index_on_open`). An index once built is never rebuilt:
-         * to change its [IndexDef.keyGetter] or key type, give it a new name.
+         * to change its [IndexDef.keyGetter] or key type, give it a new name. An index left out has its entries cleared, so
+         * an open without this call clears every index the store holds.
          */
         public fun indices(indices: Set<IndexDef<*, *, *>>) {
             this.indices = indices
@@ -205,12 +217,9 @@ public class UMN private constructor(
         }
 
         private fun build(store: MvstoreUMN, serializer: DocumentSerializer, options: Options): UMN = try {
-            val indexing = options.indices?.let { IndexingUMN(store, it) }
-            val below: UMNLayer = indexing ?: store
-            val syncing = options.clientProvider?.let {
-                below.syncing(it, serializer, forceRestartSync = options.forceRestartSync)
-            }
-            UMN(syncing ?: below, indexing, syncing)
+            val indexing = IndexingUMN(store, options.indices)
+            val syncer = options.clientProvider?.let { Syncer(indexing, serializer, it, options.forceRestartSync, options.backoff) }
+            UMN(indexing, AnnouncingUMN(indexing, syncer?.mutationLog), syncer)
         } catch (t: Throwable) {
             // else the file stays locked until the JVM exits
             runCatching { store.close() }.exceptionOrNull()?.let { t.addSuppressed(it) }

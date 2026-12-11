@@ -46,7 +46,7 @@ object NodeCommitCost {
     }
 
     /**
-     * What follows each edit: nothing, as in a [batch]; a commit, as a [SyncingUMN] change makes by itself; or a commit
+     * What follows each edit: nothing, as in a [batch]; a commit, as a change through a syncing [UMN] makes by itself; or a commit
      * requested from a background thread, which edits made while one runs share.
      */
     enum class Mode { NONE, SYNC, BACKGROUND }
@@ -68,15 +68,20 @@ object NodeCommitCost {
             val bare = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
             ids.forEachIndexed { i, id -> bare.create(note(i), id) }
             store.commit()
-            IndexingUMN(bare, setOf(byCategory, byWord)).syncing({ error("never started") }, JavaDocumentSerializer).close()
+            UMN.open(store, JavaDocumentSerializer, AutoTypeResolver) {
+                indices(byCategory, byWord)
+                sync { error("never started") }
+            }.close()
         }
         file.delete()
         MVStoreTool.compact(raw.path, file.path, true)
         raw.delete()
 
         val store = open(file)
-        val node = IndexingUMN(MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver), setOf(byCategory, byWord))
-            .syncing({ error("never started") }, JavaDocumentSerializer)
+        val node = UMN.open(store, JavaDocumentSerializer, AutoTypeResolver) {
+            indices(byCategory, byWord)
+            sync { error("never started") }
+        }
         val before = file.length()
 
         val editNanos = LongArray(edits)

@@ -33,7 +33,9 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
   `indexingUMN.getIndex(def)` become `umn.index(def)`, `syncingUMN.syncer` becomes `umn.syncer`, and
   `IndexingUMN.IndexDef` and `IndexingUMN.IndexImpl` become `IndexDef` and `IndexImpl`. `batch` is
   a method of `UMN`: drop the `com.gitlab.mvysny.umn.sync.batch` import. `index()` throws for an
-  index `open()` wasn't given, `syncer` when it wasn't given a sync.
+  index `open()` wasn't given, `syncer` when it wasn't given a sync. An open without `indices()`
+  clears every index the store holds, as an open leaving one index out clears that one: a tool
+  opening an app's store passes the app's indices, or the app rebuilds them at its next open.
 - **Breaking:** `MvstoreUMN.dropLeakedPages()` is gone, as `open()` drops the leaked pages itself.
   Migration: open the store with `UMN.open()`. A call on another MVStore file just goes: its first
   call, under 0.19, marked the file checked.
