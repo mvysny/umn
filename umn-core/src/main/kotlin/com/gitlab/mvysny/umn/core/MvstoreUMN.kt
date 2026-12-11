@@ -123,35 +123,7 @@ public class MvstoreUMN(private val store: MVStore, private val serializer: Docu
         map.remove(id)
     }
 
-    /**
-     * Synchronized: MVStore's `openMap()` isn't atomic while the map doesn't exist yet. Two threads creating one map
-     * get a map each, and what is written through the one whose name binding loses is orphaned.
-     */
-    @Synchronized
-    override fun <K : Comparable<K>, V> openUtilityMap(name: String, keyType: DataType?, valueType: DataType?): UtilityMap<K, V> = MvstoreUtilityMap(store, name, keyType, valueType)
-
-    /**
-     * Synchronized with [openUtilityMap].
-     *
-     * ## Implementation notes
-     *
-     * `removeMap(map)` clears the map, freeing its pages (`R_mvstore_removemap_leaks`), and needs it open. A map not open
-     * yet is opened with [OpaqueDataType] (`R_mvstore_clear_reads_no_key`), as `removeMap(name)` would open it with
-     * `ObjectDataType`, reading its keys; an open one is removed as it is, since `openMap()` would return it, asserting
-     * the types match (`R_mvstore_object_array_keys`).
-     */
-    @Synchronized
-    override fun dropUtilityMap(name: String) {
-        val mapName = "$UTILITY_MAP_PREFIX$name"
-        // MVStore's own lookup, private there
-        val id = store.metaMap["name.$mapName"]?.toInt(16) ?: return
-        val map: MVMap<Any, Any> = store.getMap(id)
-            ?: store.openMap(mapName, MVMap.Builder<Any, Any>().keyType(OpaqueDataType).valueType(OpaqueDataType))
-        store.removeMap(map)
-    }
-
-    override fun utilityMapNames(): Set<String> =
-        store.mapNames.filter { it.startsWith(UTILITY_MAP_PREFIX) }.map { it.removePrefix(UTILITY_MAP_PREFIX) }.toSet()
+    internal val utilityMaps: UtilityMaps = MvstoreUtilityMaps(store)
 
     override fun getSequenceOfIDs(): Sequence<UUID> = map.keyIterator(null).asSequence()
 
@@ -208,7 +180,43 @@ internal fun UMN.commit() {
 private const val UTILITY_MAP_PREFIX = "__"
 
 /**
- * Obtain one through [MvstoreUMN.openUtilityMap]: two constructors racing on a map not created yet split it in two.
+ * [MvstoreUMN]'s utility maps: the [store]'s maps whose names start [UTILITY_MAP_PREFIX].
+ */
+internal class MvstoreUtilityMaps(private val store: MVStore) : UtilityMaps {
+    /**
+     * Synchronized: MVStore's `openMap()` isn't atomic while the map doesn't exist yet. Two threads creating one map
+     * get a map each, and what is written through the one whose name binding loses is orphaned.
+     */
+    @Synchronized
+    override fun <K : Comparable<K>, V> open(name: String, keyType: DataType?, valueType: DataType?): UtilityMap<K, V> =
+        MvstoreUtilityMap(store, name, keyType, valueType)
+
+    /**
+     * Synchronized with [open].
+     *
+     * ## Implementation notes
+     *
+     * `removeMap(map)` clears the map, freeing its pages (`R_mvstore_removemap_leaks`), and needs it open. A map not open
+     * yet is opened with [OpaqueDataType] (`R_mvstore_clear_reads_no_key`), as `removeMap(name)` would open it with
+     * `ObjectDataType`, reading its keys; an open one is removed as it is, since `openMap()` would return it, asserting
+     * the types match (`R_mvstore_object_array_keys`).
+     */
+    @Synchronized
+    override fun drop(name: String) {
+        val mapName = "$UTILITY_MAP_PREFIX$name"
+        // MVStore's own lookup, private there
+        val id = store.metaMap["name.$mapName"]?.toInt(16) ?: return
+        val map: MVMap<Any, Any> = store.getMap(id)
+            ?: store.openMap(mapName, MVMap.Builder<Any, Any>().keyType(OpaqueDataType).valueType(OpaqueDataType))
+        store.removeMap(map)
+    }
+
+    override fun names(): Set<String> =
+        store.mapNames.filter { it.startsWith(UTILITY_MAP_PREFIX) }.map { it.removePrefix(UTILITY_MAP_PREFIX) }.toSet()
+}
+
+/**
+ * Obtain one through [MvstoreUtilityMaps.open]: two constructors racing on a map not created yet split it in two.
  *
  * Thread-safe.
  */
@@ -254,7 +262,7 @@ internal class MvstoreUtilityMap<K: Comparable<K>, V>(store: MVStore, name: Stri
 }
 
 /**
- * Reads a page's keys, or a leaf's values, as one opaque blob: the rest of the page. For [MvstoreUMN.dropUtilityMap],
+ * Reads a page's keys, or a leaf's values, as one opaque blob: the rest of the page. For [MvstoreUtilityMaps.drop],
  * whose `clear()` needs an inner page's child positions alone, which come before its keys (`R_mvstore_clear_reads_no_key`),
  * and for [LeakedPages]' walk, which needs only those. Never writes, never compares.
  *

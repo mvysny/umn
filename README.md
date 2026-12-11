@@ -172,8 +172,8 @@ Call `dropLeakedPages()` before every open, not only once: on a file UMN 0.18 or
 1.4.200's background writer rewriting the store for as long as it is open. The first call rewrites
 such a file; every later one returns within milliseconds. On a desktop's cold start the first call
 takes 0.1 s on a clean file and 0.3–1 s on a leaky one of up to 66 MB; a phone may take ten times
-that, so on Android make the call off the main thread. For the same reason, open every utility
-map your app keeps in the store as soon as you open the store, even one it uses rarely: MVStore
+that, so on Android make the call off the main thread. For the same reason, open every map your
+app keeps in the store beside UMN's as soon as you open the store, even one it uses rarely: MVStore
 moves only an open map's pages, so the page of a map left closed holds its chunk just the same.
 
 Keep H2's default `autoCommitBufferSize`, which H2 sizes from the heap: 16 MB on a phone's 256 MB

@@ -1,6 +1,5 @@
 package com.gitlab.mvysny.umn.core
 
-import org.h2.mvstore.type.DataType
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.util.*
@@ -51,14 +50,6 @@ public class AnnouncingUMN(override val delegate: UMN, public val listener: List
         delegate.delete(id)
         listener.onRecord(LogRecord.DocumentDeleted(id))
     }
-
-    override fun <K : Comparable<K>, V> openUtilityMap(name: String, keyType: DataType?, valueType: DataType?): UtilityMap<K, V> = delegate.openUtilityMap(name, keyType, valueType)
-
-    override fun dropUtilityMap(name: String) {
-        delegate.dropUtilityMap(name)
-    }
-
-    override fun utilityMapNames(): Set<String> = delegate.utilityMapNames()
 
     override fun close() {
         delegate.close()

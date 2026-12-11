@@ -30,11 +30,23 @@ public class InMemoryUMN(override val typeToClassResolver: TypeToClassResolver,
 
     override fun close() {
         map.clear()
-        utilityMaps.clear()
+        maps.clear()
     }
 
     private val map = ConcurrentHashMap<UUID, Any>()
-    private val utilityMaps = ConcurrentHashMap<String, UtilityMap<*, *>>()
+    private val maps = ConcurrentHashMap<String, UtilityMap<*, *>>()
+
+    internal val utilityMaps: UtilityMaps = object : UtilityMaps {
+        @Suppress("UNCHECKED_CAST")
+        override fun <K : Comparable<K>, V> open(name: String, keyType: DataType?, valueType: DataType?): UtilityMap<K, V> =
+            maps.getOrPut(name) { InMemoryUtilityMap<K, V>() } as UtilityMap<K, V>
+
+        override fun drop(name: String) {
+            maps.remove(name)
+        }
+
+        override fun names(): Set<String> = maps.keys.toSet()
+    }
 
     override fun create(document: Any): UUID {
         val id = UUID.randomUUID()
@@ -53,16 +65,6 @@ public class InMemoryUMN(override val typeToClassResolver: TypeToClassResolver,
     override fun delete(id: UUID) {
         map.remove(id)
     }
-
-    @Suppress("UNCHECKED_CAST")
-    override fun <K : Comparable<K>, V> openUtilityMap(name: String, keyType: DataType?, valueType: DataType?): UtilityMap<K, V> =
-        utilityMaps.getOrPut(name) { InMemoryUtilityMap<K, V>() } as UtilityMap<K, V>
-
-    override fun dropUtilityMap(name: String) {
-        utilityMaps.remove(name)
-    }
-
-    override fun utilityMapNames(): Set<String> = utilityMaps.keys.toSet()
 
     override fun findSerialized(id: UUID): SerializedDocument? {
         val doc = find(id, Any::class) ?: return null

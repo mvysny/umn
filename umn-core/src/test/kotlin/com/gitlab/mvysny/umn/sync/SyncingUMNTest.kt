@@ -325,9 +325,9 @@ class SyncingUMNTest {
                 val node = MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver)
                 // between ROOT2 and the log pointer: a store spends milliseconds walking them, in which the puller applies
                 // records and moves the pointer past them (`R_mvstore_store_per_map`)
-                repeat(3000) { node.openUtilityMap<Long, Long>("filler$it") }
+                repeat(3000) { node.utilityMaps.open<Long, Long>("filler$it") }
                 val syncer = Syncer(node, JavaDocumentSerializer, { EndlessLogClient() }, false)
-                val pointer = node.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
+                val pointer = node.utilityMaps.open<Boolean, Long>("CURRENT_LOG_PTR")
                 syncer.start()
                 expectAsync(true) { (pointer.find(false) ?: 0L) > 0L }
                 // MVStore's background writer stores, and the node is killed before its next store
@@ -337,7 +337,7 @@ class SyncingUMNTest {
                 syncer.awaitClose()
 
                 createMvstoreUMN(file.path).use { reopened ->
-                    val saved = reopened.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR").find(false)!!
+                    val saved = reopened.utilityMaps.open<Boolean, Long>("CURRENT_LOG_PTR").find(false)!!
                     val missing = (0 until saved).count { !reopened.exists(UUID(0, it)) }
                     expect(0, "records missing below the saved pointer $saved, run $run") { missing }
                 }
@@ -348,7 +348,7 @@ class SyncingUMNTest {
             val other = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver).syncing({ log.newClient() }, JavaDocumentSerializer, true)
             val node = MvstoreUMN.inMemory(JavaDocumentSerializer, AutoTypeResolver)
             val umn = node.syncing({ log.newClient() }, JavaDocumentSerializer, true)
-            val pointer = node.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR")
+            val pointer = node.utilityMaps.open<Boolean, Long>("CURRENT_LOG_PTR")
             try {
                 val ids = (1..3).map { other.create("doc $it") }
                 expectAsync(true) { ids.all { umn.exists(it) } }
@@ -380,7 +380,7 @@ class SyncingUMNTest {
             createMvstoreUMN(file.path).use { node ->
                 repeat(100) { node.create("doc $it") }
                 MutationLog(node, "OUTGOING_BUFFER", JavaDocumentSerializer, false).drain()
-                node.openUtilityMap<Boolean, Long>("CURRENT_LOG_PTR").put(false, 1L)
+                node.utilityMaps.open<Boolean, Long>("CURRENT_LOG_PTR").put(false, 1L)
             }
             listOf(a, b).forEach {
                 log.log.add(LogRecord.DocumentCreated("other", AutoTypeResolver.toType(String::class), it).toByteArray(JavaDocumentSerializer))

@@ -1,6 +1,5 @@
 package com.gitlab.mvysny.umn.core
 
-import org.h2.mvstore.type.DataType
 import java.io.Closeable
 import java.util.*
 import kotlin.reflect.KClass
@@ -57,47 +56,6 @@ public interface UMN : Closeable {
      * Deletes the document with given [id]. Does nothing if the document does not exist.
      */
     public fun delete(id: UUID)
-
-    /**
-     * Opens an utility map, creating it if it doesn't exist. This library's wrappers keep their state in these, under names
-     * another map must not take:
-     * * [IndexingUMN]: `INDEX_STATE`, and every name starting `INDEX2_`, whose map it clears when not passed that index;
-     * * the sync, [com.gitlab.mvysny.umn.sync.SyncingUMN]: `CURRENT_LOG_PTR`, `OUTGOING_BUFFER` and `OUTGOING_BUFFER-marker`.
-     *
-     * This map is for internal storage purposes for this device only and must not be synced over network to other clients.
-     *
-     * ## Serialization
-     *
-     * UMN by default supports fast well-defined serialization of the following types: all primitive types and their wrappers,
-     * String, UUID, Date, BigInteger, BigDecimal, and an array of previous types. See [org.h2.mvstore.type.ObjectDataType] for
-     * more details.
-     *
-     * All other types are stored using
-     * Java Serialization which is slow and the binary format is prone to changes. If you need other types of keys or values,
-     * you should provide [keyType] and [valueType] to offer a custom fast serialization/deserialization.
-     *
-     * @param K the key type, see above for serialization issues.
-     * @param V the value type, see above for serialization issues.
-     * @param name the name of the map
-     * @param keyType optional type of the key, implements serialization for custom key types. See [org.h2.mvstore.type.ObjectDataType]
-     * for implementing tips.
-     * @param keyValue optional type of the value, implements serialization for custom key types.
-     */
-    public fun <K: Comparable<K>, V> openUtilityMap(name: String, keyType: DataType? = null, valueType: DataType? = null): UtilityMap<K, V>
-
-    /**
-     * Frees a utility map's entries and forgets the map: the next [openUtilityMap] of [name] starts empty. Deserializes none
-     * of its keys or values, so it works when a class they name is gone. Does nothing when there is no such map.
-     *
-     * A [UtilityMap] opened on it before must not be used after.
-     */
-    public fun dropUtilityMap(name: String)
-
-    /**
-     * The names of the stored utility maps, as [openUtilityMap] and [dropUtilityMap] take them, whichever process or
-     * release opened them.
-     */
-    public fun utilityMapNames(): Set<String>
 
     /**
      * INTERNAL USE ONLY. Puts a [document] with given [id] to the database.

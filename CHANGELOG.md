@@ -14,14 +14,12 @@ step; the wire format never breaks, and a release opens every file 0.9 or later 
 - `IndexingUMN` clears every index no longer passed, also one a store 0.17 or older last opened.
   0.18 and 0.19 cleared only an index they had built: an index renamed at a store's first open on
   0.18 or later kept its old entries in the file for good, never read. The next open clears them.
-- **Breaking:** `UMN.utilityMapNames()` lists the stored utility maps, whichever process or release
-  opened them. `IndexingUMN` now clears every utility map named `INDEX2_…` whose index it isn't
-  passed, so an app's own map must not take such a name; `openUtilityMap()` lists the names this
-  library takes. Migration: a `UMN` implemented outside this library, such as a wrapper,
-  implements it, typically as `delegate.utilityMapNames()`.
-- **Breaking:** `MvstoreUtilityMap` is internal: its public constructor split a map in two when
-  it raced another on a map not created yet. Migration: open the map with
-  `MvstoreUMN.openUtilityMap()`, typed as `UtilityMap`.
+- **Breaking:** utility maps are UMN's own: `UMN.openUtilityMap()` and `dropUtilityMap()` left the
+  public API, and with them H2's `DataType`, as did `MvstoreUtilityMap`. UMN migrates its maps
+  itself: `IndexingUMN` drops the map of every index it isn't passed. Migration: delete a
+  `dropUtilityMap("INDEX2_…")` call; keep an app's own node-local map in the `MVStore` beside
+  UMN's, with `openMap()`. A `UMN` implemented outside this library drops the overrides, and
+  `IndexingUMN` and the sync need its `delegate` chain to end in an `MvstoreUMN`.
 - **Breaking:** needs Android 7.0 (API 24); 0.16 to 0.19 ran on 5.1 (API 22). Migration:
   `minSdk = 24` or higher.
 - **Breaking:** the `updateIfPresent()` extensions of `MVMap` and `ConcurrentHashMap` are gone, as

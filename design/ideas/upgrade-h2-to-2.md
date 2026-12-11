@@ -18,12 +18,11 @@ none of 2.0.202's so far (`R_h2_1_4_200_drop_in`).
   they hold `ObjectDataType` primitives. A lost pointer costs a full replay (idempotent, slow); a
   lost buffer loses edits, a re-sent one brings deleted documents back (`survive-a-cloned-node.md`).
   Index maps: skip, `IndexingUMN` rebuilds them.
-- `Q_app_maps`: an app's utility map with its own `DataType` can't be decoded by a generic
-  migrator. Drop it (then "each node rebuilds its own" must hold for app maps too), or the app
-  passes the old and the new type?
-- `Q_h2_free_api`: the API breaks anyway, as `UMN.openUtilityMap` takes H2's `DataType`, another
-  interface in 2.x, and `CompositeKey` reproduces 1.4's `Object[]` order. Take H2's types out of
-  the public API while at it?
+- `Q_app_maps`: since 0.20 an app can't open a utility map (`D_store_owns_utility_maps`), so a
+  `__` map the migrator doesn't know is an older release's app code's. Skip it, or copy it opaque?
+- `Q_h2_free_api`: `UMN` names no H2 type since 0.20, but `MvstoreUMN`'s constructor takes an
+  `MVStore`, and `CompositeKey` reproduces 1.4's `Object[]` order. A factory taking the `File`
+  would let the migration run inside UMN, before the store opens?
 - **The proxy server** migrates at startup, beside `StartupCompaction`.
 - **minSdk 24:** the API level 2.x needs is unchecked.
 - **The pitch's 10-100×:** measure again on 2.x.

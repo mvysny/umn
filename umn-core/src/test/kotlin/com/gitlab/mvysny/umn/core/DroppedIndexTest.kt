@@ -56,7 +56,7 @@ private object GoneKeyWriter : DataType {
 }
 
 /**
- * [IndexingUMN] clearing a dropped index whose key class is gone, through [MvstoreUMN.dropUtilityMap].
+ * [IndexingUMN] clearing a dropped index whose key class is gone, through [MvstoreUtilityMaps.drop].
  */
 class DroppedIndexTest {
     private val file: String = File.createTempFile("dropped-index", ".mv").absolutePath
@@ -96,7 +96,7 @@ class DroppedIndexTest {
         val before = store.chunksFillRate
         MvstoreUMN(store, JavaDocumentSerializer, AutoTypeResolver).use { storage ->
             IndexingUMN(storage, setOf())
-            expect(null) { storage.openUtilityMap<String, Boolean>("INDEX_STATE").find("gone") }
+            expect(null) { storage.utilityMaps.open<String, Boolean>("INDEX_STATE").find("gone") }
             // the chunks count the drop once stored, as any write
             store.commit()
             val after = store.chunksFillRate

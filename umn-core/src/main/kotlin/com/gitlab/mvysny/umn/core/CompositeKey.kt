@@ -16,8 +16,7 @@ import java.util.*
  * ```
  *
  * An index on [MvstoreUMN] stores it as an `Object[]` of the parts, natively, with no class names and
- * no Java serialization, so renaming or obfuscating app classes never breaks the index. A plain
- * [UMN.openUtilityMap] doesn't: it would Java-serialize it, and it isn't `Serializable`. A key sorts before
+ * no Java serialization, so renaming or obfuscating app classes never breaks the index. A key sorts before
  * every longer key it is a prefix of: `("a") < ("a", 1) < ("a", 2) < ("b")`.
  *
  * Keep one type per position: parts of different types sort by type, not by value, so `Int` 5

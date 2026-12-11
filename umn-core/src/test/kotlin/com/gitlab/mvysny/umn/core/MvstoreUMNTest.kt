@@ -23,10 +23,10 @@ class MvstoreUMNTest {
                 List(8) { i ->
                     thread {
                         barrier.await()
-                        umn.openUtilityMap<Int, String>("race$round").put(i, "foo")
+                        umn.utilityMaps.open<Int, String>("race$round").put(i, "foo")
                     }
                 }.forEach { it.join() }
-                expect(8, "round $round") { umn.openUtilityMap<Int, String>("race$round").keyCount() }
+                expect(8, "round $round") { umn.utilityMaps.open<Int, String>("race$round").keyCount() }
             }
         }
     }

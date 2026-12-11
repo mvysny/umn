@@ -2,7 +2,6 @@ package com.gitlab.mvysny.umn.core
 
 import com.gitlab.mvysny.umn.core.IndexingUMN.IndexDef
 import com.gitlab.mvysny.umn.core.IndexingUMN.IndexDef.Companion.simple
-import org.h2.mvstore.type.DataType
 import org.slf4j.LoggerFactory
 import java.util.*
 import java.util.concurrent.locks.ReentrantLock
@@ -38,16 +37,22 @@ import kotlin.reflect.KClass
  * write. A change through a [com.gitlab.mvysny.umn.sync.SyncingUMN] commits both before it returns, narrowing the gap to a
  * kill within that commit.
  *
- * @property delegate delegate all calls to the underlying UMN storage. Typically an [MvstoreUMN].
+ * @property delegate delegate all calls to the underlying UMN storage. Its [delegate][UMN.delegate] chain must end in an
+ * [MvstoreUMN], whose utility maps keep the indices; otherwise the constructor throws [IllegalStateException].
  * @param indices pass the same set on every open: an index left out has its entries cleared, and is built anew once passed again.
  */
-public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *, *>>) : UMN {
+public class IndexingUMN internal constructor(
+    override val delegate: UMN,
+    indices: Set<IndexDef<*, *, *>>,
+    private val maps: UtilityMaps,
+) : UMN {
+    public constructor(delegate: UMN, indices: Set<IndexDef<*, *, *>>) : this(delegate, indices, delegate.utilityMaps)
 
     /**
      * Prevents multiple threads from updating indices of a particular document at the same time.
      *
-     * Pozor! Nestaci zamknut lock iba v [IndexImpl.registerUnregisterIndices]: ak naraz updatuje jeden dokument viacero threadov,
-     * operacie zapisu mozu bezat v inom poradi ako update indexov! Preto treba zamknut komplet cele metody.
+     * Held over the whole write, not only in [IndexImpl.registerUnregisterIndices]: threads updating one document at once
+     * could otherwise write it in another order than they update its indices.
      */
     private val indexUpdaterGlobalLock = ReentrantLock()
 
@@ -60,7 +65,7 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
      * Each index's build state, by name: `true` built; `false` a build begun, maybe cut short by a crash; none never built, as
      * every index of a store 0.17 or older last opened.
      */
-    private val indexState: UtilityMap<String, Boolean> = delegate.openUtilityMap("INDEX_STATE")
+    private val indexState: UtilityMap<String, Boolean> = maps.open("INDEX_STATE")
 
     init {
         indexUpdaterGlobalLock.withLock {
@@ -74,12 +79,12 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
      */
     private fun clearDroppedIndices() {
         val prefix = indexMapName("")
-        val stored = delegate.utilityMapNames().filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
+        val stored = maps.names().filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
         val dropped = (stored + indexState.keyIterator()).filter { it !in indexMap }.toSet()
         val cleared = dropped.filter { name ->
             indexState.put(name, null)
             try {
-                delegate.dropUtilityMap(indexMapName(name))
+                maps.drop(indexMapName(name))
                 true
             } catch (e: Exception) {
                 // the map stays, so the next open finds it again: failing the open would lock the app out of its data
@@ -238,7 +243,7 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
          * since that's serialized more effectively; see [ObjectDataType#TYPE_ARRAY] for more info.
          */
         private val keyType = CompositeKeyDataType()
-        private val indexStore: UtilityMap<K, Array<UUID>> = delegate.openUtilityMap(indexMapName(def.name), keyType)
+        private val indexStore: UtilityMap<K, Array<UUID>> = maps.open(indexMapName(def.name), keyType)
 
         internal fun clear() {
             indexStore.clear()
@@ -585,14 +590,6 @@ public class IndexingUMN(override val delegate: UMN, indices: Set<IndexDef<*, *,
             indexUpdates.forEach { it() }
         }
     }
-
-    override fun <K : Comparable<K>, V> openUtilityMap(name: String, keyType: DataType?, valueType: DataType?): UtilityMap<K, V> = delegate.openUtilityMap(name, keyType, valueType)
-
-    override fun dropUtilityMap(name: String) {
-        delegate.dropUtilityMap(name)
-    }
-
-    override fun utilityMapNames(): Set<String> = delegate.utilityMapNames()
 
     override fun close() {
         delegate.close()
