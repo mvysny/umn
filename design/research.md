@@ -46,12 +46,28 @@ where a claim came from, so the prose doesn't repeat it.
   stay: at a phone's pace, 20 idle minutes on, dead chunks filled 29–95 % of the files, at
   1.9–22× live; 6 commits later, 1.0–2.8× at 16 MB and 1.7–2.6× at 256 KB.
   **[verified 2026-11-20, 1.4.200]**
+- The 45 s is `retentionTime`, which H2 assumes long enough for the disk to flush its write
+  buffers: "Using a lower value might be dangerous, unless the file system and hard disk flush the
+  buffers earlier." **[docs]**
+- Production's web replicas, written by 1.4.197 over six years with no compaction call: 1 153 MB
+  for 242 MB live, 4.8×; of the 69 over 1 MB, median 4.1×, p90 7.5×, max 13×.
+  **[verified 2026-11-20, 1.4.200]**
 - Idle, a store under 90 % full is never rewritten: the writer only moves chunks into free space,
   `autoCommitMemory × 90 / fillRate` bytes a wake-up, and never a chunk larger than that
   (`findChunksToMove()`). **[src]** Production's 67 web replicas over 1 MB, 1 018 MB for 192 MB
   live, two idle minutes and 6 commits on: 519 MB at 256 KB, median 2.40×, 24 of the 25 stores
   over 3× after the idle holding a chunk over the budget; 431 MB at 16 MB, median 1.13×, no chunk
   over it. 1 021 MB on 1.4.198. **[verified 2026-11-20, 1.4.198 and 1.4.200]**
+- The same 67 opened as UMN 0.19 opens a store, leaked pages dropped (`R_mvstore_197_meta_leak`)
+  and the log pointer's map open (`R_mvstore_unopened_map_pins`), at 16 MB, two idle minutes, 6
+  commits and 30 s on: 246 MB for 194 MB live, median 1.04×, p90 2.0×, max 2.3×. The 7 still at
+  2.0–2.3× held 0.4–16 MB of dead chunks inside the 45 s; in the 3 largest, 9–18 MB live and their
+  chunks 81–87 % live, the commits had set the writer rewriting them. 6 more commits past the 45 s
+  brought each to 1.00–1.11×: all 67 end within 1.13× of their live data.
+  **[verified 2026-11-20, 1.4.200]**
+- Aedict's `StoreGrowthReplayTest` took every measurement here: `replay` the steady edits,
+  `firstSync` the pulls, `idle` the replicas. Aedict deleted it on 2026-12-11; its last version is
+  in Aedict's history at `eb9e477^`.
 
 ## R_mvstore_removemap_leaks — 1.4.198's `removeMap()` left the map's pages counted live
 
@@ -91,6 +107,9 @@ where a claim came from, so the prose doesn't repeat it.
   copied, opened with every map open: idle, the writer wrote nothing, and after 6 commits they
   held 1.01–1.30× live, one 1.97× while its dead chunks awaited more. **[src]**,
   **[verified 2026-11-20, 1.4.200]**
+- All 20 leaky replicas, opened as UMN 0.19 opens a store, which copies such a file first: median
+  3.17× live on UMN 0.18, 1.05× on 0.19 (`R_mvstore_store_growth`).
+  **[verified 2026-11-20, 1.4.200]**
 
 ## R_mvstore_unopened_map_pins — a map left closed pins the chunks holding its pages
 
@@ -101,6 +120,9 @@ where a claim came from, so the prose doesn't repeat it.
   copy, one 1 060 KB chunk, opened with its sync off: the log pointer's one leaf kept that chunk,
   and the idle writer wrote 15 MB a minute. `compact()` with the map open emptied the chunk; with
   it closed, rewrote nothing. **[verified 2026-11-20, 1.4.200]**
+- 13 production replicas with no leaked page sat at 2.1–3.0× live after 6 commits with the log
+  pointer's map closed, as UMN 0.18 leaves it until the sync starts; with it open, 11 ended at
+  1.01–1.13× (`R_mvstore_store_growth`). **[verified 2026-11-20, 1.4.200]**
 
 ## R_mvstoretool_compact — `MVStoreTool.compact()`: a byte-exact offline copy
 

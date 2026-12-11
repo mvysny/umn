@@ -11,7 +11,7 @@ import kotlin.random.Random
 import kotlin.test.assertTrue
 
 /**
- * Building an index over a store opened as Aedict opens it, `compress()` and `autoCommitBufferSize(256)`: MVStore then stores
+ * Building an index over a compressed store with a small buffer, `autoCommitBufferSize(256)`: MVStore then stores
  * a chunk every 256 KB of changes, and entries written in document order rewrote nearly the whole index at each.
  */
 class IndexBuildGrowthTest {

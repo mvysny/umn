@@ -247,7 +247,7 @@ compiles on the facade, and its tests pass. Three tools replaying a copy of prod
 applied each record with `LogRecord.applyTo()`, internal since step 1. Two pull it through
 `InMemoryGlobalLog(records)` instead, as a device does, through the real sync; the third,
 `StoreGrowthReplayTest`, measured UMN's store rather than Aedict, and goes (the owner, 2026-12-11).
-`keep-the-node-store-small.md` names it as its procedure.
+`R_mvstore_store_growth` names it as its measurements' procedure.
 
 ## On graduation
 

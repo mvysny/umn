@@ -227,15 +227,22 @@ the copy needs the file closed. `compactDatabaseOnStartup: false` turns it off.
 
 A node opens its store with the default `autoCompactFillRate`, so MVStore's background writer
 rewrites and moves chunks whenever it projects the file under 90 % full; it compacted a
-100 000-chunk test store within seconds (`R_mvstore_idle_compaction`). So {MvstoreUMN} offers no
-compaction. Why not one on the app's start: a full rewrite blocks the start for as long as it
-runs, and a phone app can't wait. Why not on a timer beside the sync: the writer already does
+100 000-chunk test store within seconds (`R_mvstore_idle_compaction`). It keeps H2's default
+`autoCommitBufferSize` too, 16 MB on a phone: at 256 KB the idle writer can't move the chunks of a
+store an older H2 bloated, and a first sync's pull runs about 10× longer
+(`R_mvstore_store_growth`). So {MvstoreUMN} offers no compaction. Why not one on the app's start:
+a full rewrite blocks the start for as long as it runs, and a phone app can't wait. Why not on a timer beside the sync: the writer already does
 that, and a call can't do better, since freeing the emptied chunks at once would pull them from
 under readers on an older version (`R_mvstore_compact_concurrency`). The proxy server turns
 auto-compaction off for its gigabyte log on one CPU (`D_own_compaction_timer`); a node's store is
 megabytes, its walk cheap. Why not measure its battery cost on a phone: phones ran 1.4.198, whose
 writer walked every chunk on every wake-up; 1.4.200 walks on a subset of them
-(`R_mvstore_idle_compaction`). The cost: nothing checks that a real node's store stays small.
+(`R_mvstore_idle_compaction`). Why not a lower `retentionTime` while a first sync pulls the whole
+log, to cut its transient peak, at most 350 MB at a guessed phone's pace
+(`R_mvstore_store_growth`): Aedict's crash reports hold no full disk (2026-12-11), and the 45 s is
+H2's margin for the disk to flush, so a lower one risks the store on a power cut, though not on a
+kill (`R_kill_vs_crash`). The cost: nothing keeps checking that a real node's store stays small;
+it was measured once, on production's data (`R_mvstore_store_growth`).
 
 ## D_drop_leaked_pages — Why does a node copy its file once, before opening, and only if H2 leaked pages?
 
