@@ -22,7 +22,7 @@ To release the library to Maven Central:
    `mvysny/umn-proxy-server:` image tag in `README.md`,
    `umn-proxy-server/src/main/docker/README.md` and `docker-compose.yml` beside it; replace "unreleased" in
    `CHANGELOG.md`'s heading with the release date
-4. Run `mise exec -- ./gradlew clean build publish closeAndReleaseStagingRepositories`
+4. Run `./gradlew clean build publish closeAndReleaseStagingRepositories`
 5. (Optional) watch [Maven Central Publishing Deployments](https://central.sonatype.com/publishing/deployments) as the deployment is published.
 6. Build and push the proxy server's Docker image for amd64 and arm64, logged in to Docker Hub
    (`docker login`) as its owner:
@@ -51,7 +51,7 @@ overwritten tag goes unnoticed wherever it was pulled, while a new one shows in 
 compose diff and keeps the old image addressable.
 
 1. Check out the release's tag, not master: `git worktree add --detach ../umn-0.19 0.19`.
-2. There, `mise exec -- ./gradlew clean umn-proxy-server:build -x test`.
+2. There, `./gradlew clean umn-proxy-server:build -x test`.
 3. `docker buildx build --pull --platform linux/amd64,linux/arm64 -t mvysny/umn-proxy-server:0.19-1 --push umn-proxy-server`,
    as Releasing's step 6.
 4. `docker run --rm --pull always --platform linux/arm64 mvysny/umn-proxy-server:0.19-1 java -version`,

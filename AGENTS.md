@@ -60,7 +60,7 @@ moved to the files above first.
 
 ## Commands
 
-- `mise.toml` pins the JDK, 17: run Gradle as `mise exec -- ./gradlew …`, a release included.
+- Any JDK from 17 up runs Gradle, a release included: `-Xjdk-release=17` and `options.release` keep calls on the Java 17 API. CI runs 17, 21 and 25.
 - `./gradlew build` — compile and test everything.
 - `./gradlew umn-core:test` — one module's tests.
 - `./gradlew koverHtmlReport` — line coverage of the shipped modules, merged, in `build/reports/kover/html/`.
